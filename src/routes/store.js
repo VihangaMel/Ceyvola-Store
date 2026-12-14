@@ -1,10 +1,10 @@
 import { h, raw, nl2br } from '../lib/html.js';
 import {
   money, int, listOr, parseSpecs, formatText, normalizePhone, waLink, productUrl, categoryUrl, imageUrl, stockState,
-  deliveryFeeFor, paymentMethods, paymentLabel, payhereReady, orderWhatsappText, DISTRICTS, PAYMENT_STATUSES, randomHex, safeEqual,
+  deliveryFeeFor, paymentMethods, isCutout, paymentLabel, payhereReady, orderWhatsappText, DISTRICTS, PAYMENT_STATUSES, randomHex, safeEqual,
 } from '../lib/util.js';
 import { activeCategories, attachImages, findProductBySlug } from '../lib/queries.js';
-import { page, productCard, departuresBoard, icon } from '../views/layout.js';
+import { page, productCard, departuresBoard, icon, productImg } from '../views/layout.js';
 import { payhereFields, payhereCheckoutUrl, payhereVerify, payhereAmount } from '../lib/payhere.js';
 
 const VISIBLE = 'p.is_active = 1 AND (c.id IS NULL OR c.is_active = 1)';
@@ -26,33 +26,85 @@ export async function home(ctx) {
     WHERE ${VISIBLE} ORDER BY p.is_featured DESC, p.sort_order, p.id`).all();
   const all = await attachImages(ctx.db, results);
   const featured = all.filter((p) => Number(p.is_featured) === 1);
-  const board = (featured.length ? featured : all).slice(0, 8);
-  const grid = all.slice(0, 12);
+  const show = (featured.length ? featured : all).slice(0, 4);
+  const board = (featured.length ? featured : all).slice(0, 6);
+  const grid = all.slice(0, 8);
   const cats = await activeCategories(ctx.db);
+  const emptyCat = cats.find((c) => Number(c.product_count) === 0);
   const methods = paymentMethods(s);
   const jsonld = { '@context': 'https://schema.org', '@type': 'Store', name: s.store_name, url: ctx.abs('/'), email: s.email, telephone: s.whatsapp, areaServed: 'LK', currenciesAccepted: 'LKR' };
 
-  return ctx.html(page(ctx, { canonical: ctx.abs('/'), jsonld, bodyClass: 'home', cats }, h`
+  const slides = show.map((p) => ({
+    id: p.id, name: p.name, brand: p.brand, code: p.short_code || '', price: money(p.price), url: productUrl(p),
+    img: imageUrl(p.image), cut: isCutout(p.image), spec: [p.scale && `${p.scale} scale`, p.size].filter(Boolean).join(', '),
+    out: Number(p.stock) <= 0,
+  }));
+  const first = slides[0];
+  const titleLen = String(s.hero_title).length;
+  const fee = int(s.delivery_fee);
+  const free = int(s.free_delivery_over);
+  const detailPhoto = all.find((p) => p.images.some((i) => i === 'seed-emirates-a380-2.jpg')) ? 'seed-emirates-a380-2.jpg' : (all.find((p) => p.images[1])?.images[1] || null);
+  const standPhoto = all.find((p) => p.images.some((i) => i === 'seed-srilankan-a320-1.jpg')) ? 'seed-srilankan-a320-1.jpg' : null;
+
+  return ctx.html(page(ctx, { canonical: ctx.abs('/'), jsonld, bodyClass: 'home', cats, preload: first?.img }, h`
 <main id="main">
-  <section class="hero">
-    <div class="wrap hero-grid">
+  <section class="hero" data-hero>
+    <div class="hero-sky" aria-hidden="true"><span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span></div>
+    <div class="wrap hero-inner">
       <div class="hero-copy">
-        <h1>${raw(h`${s.hero_title}`.s.replace('Sri Lanka', 'Sri&nbsp;Lanka'))}</h1>
-        <p class="lede">${s.hero_text}</p>
+        <h1 class="${titleLen > 44 ? 'h1-long' : ''}">${s.hero_title}</h1>
+        <p class="hero-lede">${s.hero_text}</p>
         <div class="hero-actions">
-          <a class="btn btn-primary btn-lg" href="/shop">Shop all models</a>
-          <a class="btn btn-ghost btn-lg" href="${waLink(s, `Hi ${s.store_name}, I have a question about your models.`)}" target="_blank" rel="noopener">${icon('chat')} Ask on WhatsApp</a>
+          <a class="btn btn-light btn-lg" href="/shop"><span>Shop<span class="hide-sm"> the collection</span></span>${icon('arrow')}</a>
+          <a class="btn btn-glass btn-lg" href="${waLink(s, `Hi ${s.store_name}, I’d like to order a model.`)}" target="_blank" rel="noopener">${icon('chat')}<span><span class="hide-sm">Order on </span>WhatsApp</span></a>
         </div>
+        <ul class="hero-facts" aria-label="Why order from ${s.store_name}">
+          <li>${icon('truck')} Islandwide delivery</li>
+          ${methods.cod ? h`<li>${icon('cash')} Cash on delivery</li>` : ''}
+          <li>${icon('cube')} Die-cast metal</li>
+        </ul>
       </div>
-      ${board.length ? h`<div class="hero-board">${departuresBoard(board, s)}</div>` : ''}
+      ${first ? h`
+      <div class="showcase" data-showcase>
+        <span class="showcase-code" data-sc-code aria-hidden="true">${first.code}</span>
+        <span class="showcase-glow" aria-hidden="true"></span>
+        <a class="showcase-plane ${first.cut ? 'is-cutout' : 'is-photo'}" href="${first.url}" data-sc-link aria-label="${first.name}">
+          <img src="${first.img}" alt="${first.name}" fetchpriority="high" decoding="async" width="1400" height="600" data-sc-img>
+        </a>
+        <div class="showcase-card">
+          <div>
+            <p class="sc-brand" data-sc-brand>${first.brand}</p>
+            <p class="sc-name"><a href="${first.url}" data-sc-name>${first.name}</a></p>
+            <p class="sc-spec" data-sc-spec>${first.spec}</p>
+          </div>
+          <div class="sc-foot">
+            <span class="sc-price" data-sc-price>${first.price}</span>
+            <button class="btn btn-ink btn-sm" type="button" data-add-to-cart="${first.id}" data-name="${first.name}" data-sc-add${first.out ? raw(' disabled') : ''}>${first.out ? 'Sold out' : 'Add to cart'}</button>
+          </div>
+        </div>
+      </div>` : ''}
     </div>
+    ${slides.length > 1 ? h`
+    <div class="wrap">
+      <div class="sc-tabs" role="group" aria-label="Choose a model to preview">
+        ${slides.map((sl, i) => h`<button type="button" class="sc-tab" data-sc-index="${i}" aria-pressed="${i === 0 ? 'true' : 'false'}">
+          <span class="sc-thumb"><img src="${sl.img}" alt="" loading="lazy" width="120" height="60"></span>
+          <span class="sc-tab-text"><strong>${sl.code || sl.name}</strong><small>${sl.brand || sl.price}</small></span>
+          <span class="sc-progress" aria-hidden="true"></span>
+        </button>`)}
+      </div>
+    </div>
+    <script type="application/json" id="showcase-data">${raw(JSON.stringify(slides).replace(/</g, '\\u003c'))}</script>` : ''}
   </section>
 
   <section class="section" aria-labelledby="models-heading">
     <div class="wrap">
-      <div class="section-head">
-        <h2 id="models-heading">The collection</h2>
-        <a class="text-link" href="/shop">See all models</a>
+      <div class="section-head" data-reveal>
+        <div>
+          <h2 id="models-heading">The collection</h2>
+          <p class="section-sub">${all.length} ${all.length === 1 ? 'model' : 'models'} ready to ship, each ${s.delivery_time} from your door.</p>
+        </div>
+        <a class="btn btn-soft" href="/shop">View all ${icon('arrow')}</a>
       </div>
       ${grid.length
         ? h`<div class="product-grid">${grid.map((p) => productCard(p, s))}</div>`
@@ -60,30 +112,81 @@ export async function home(ctx) {
     </div>
   </section>
 
-  <section class="section section-alt" aria-labelledby="how-heading">
-    <div class="wrap how">
-      <h2 id="how-heading">How ordering works</h2>
-      <ol class="steps">
-        <li><h3>Pick your models</h3><p>Add them to your cart. Prices include the display stand.</p></li>
-        <li><h3>Enter your delivery details</h3><p>Choose how you’d like to pay: ${listOr(Object.values(methods).map((m) => m[0].toLowerCase())) || 'we’ll confirm on WhatsApp'}.</p></li>
-        <li><h3>Confirm on WhatsApp</h3><p>Send us your order number and we’ll dispatch it. Delivery takes ${s.delivery_time}, anywhere in Sri Lanka.</p></li>
+  <section class="section section-tint" aria-labelledby="why-heading">
+    <div class="wrap">
+      <div class="section-head" data-reveal>
+        <div>
+          <h2 id="why-heading">Made to sit on your desk</h2>
+          <p class="section-sub">Small enough for a shelf, detailed enough to start a collection.</p>
+        </div>
+      </div>
+      <div class="bento">
+        ${board.length ? h`<div class="tile tile-board" data-reveal>
+          <div class="tile-text">
+            <h3>Live departures</h3>
+            <p>Every model on the board is in stock right now, at today’s price. Tap one to see it.</p>
+          </div>
+          ${departuresBoard(board, s)}
+        </div>` : ''}
+        ${detailPhoto ? h`<div class="tile tile-photo" data-reveal>
+          <img src="${imageUrl(detailPhoto)}" alt="" loading="lazy" width="960" height="960">
+          <div class="tile-text">
+            <h3>Die-cast, not plastic</h3>
+            <p>A heavy metal body with the airline’s livery printed on. 16 cm long at 1:400 scale.</p>
+          </div>
+        </div>` : ''}
+        <div class="tile tile-stand" data-reveal>
+          ${standPhoto ? h`<img src="${imageUrl(standPhoto)}" alt="" loading="lazy" width="526" height="526">` : ''}
+          <div class="tile-text">
+            <h3>Stand included</h3>
+            <p>Every model comes with its own clear display stand.</p>
+          </div>
+        </div>
+        <div class="tile tile-delivery" data-reveal>
+          <span class="tile-icon">${icon('truck')}</span>
+          <div class="tile-text">
+            <h3>All 25 districts</h3>
+            <p>Delivered in ${s.delivery_time}. ${fee > 0 ? `Delivery ${money(fee)}${free > 0 ? `, free over ${money(free)}` : ''}.` : 'Free delivery.'}</p>
+          </div>
+        </div>
+        <div class="tile tile-pay" data-reveal>
+          <div class="tile-text">
+            <h3>Pay the way you like</h3>
+            <p>Order on the site or straight on WhatsApp.</p>
+          </div>
+          <ul class="pay-chips">
+            ${Object.values(methods).map(([label]) => h`<li>${icon('check')} ${label}</li>`)}
+            <li>${icon('chat')} WhatsApp orders</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="how-heading">
+    <div class="wrap">
+      <div class="section-head" data-reveal><div><h2 id="how-heading">Order in three steps</h2></div></div>
+      <ol class="steps" data-reveal>
+        <li><span class="step-n">1</span><h3>Pick your models</h3><p>Add them to your cart. Every price includes the display stand.</p></li>
+        <li><span class="step-n">2</span><h3>Tell us where to deliver</h3><p>Choose ${listOr(Object.values(methods).map((m) => m[0].toLowerCase())) || 'how to pay'} at checkout.</p></li>
+        <li><span class="step-n">3</span><h3>Confirm on WhatsApp</h3><p>Send us your order number and we’ll dispatch it. It arrives in ${s.delivery_time}.</p></li>
       </ol>
     </div>
   </section>
 
-  ${cats.length > 1 ? h`
-  <section class="section" aria-labelledby="cats-heading">
+  ${emptyCat ? h`
+  <section class="section section-flush" aria-labelledby="soon-heading">
     <div class="wrap">
-      <h2 id="cats-heading">Shop by category</h2>
-      <div class="cat-list">
-        ${cats.map((c) => {
-          const n = Number(c.product_count);
-          return h`<a class="cat" href="${categoryUrl(c)}">
-            <span class="cat-name">${c.name}</span>
-            <span class="cat-meta">${n > 0 ? `${n} ${n === 1 ? 'model' : 'models'}` : 'Coming soon'}</span>
-            ${c.description ? h`<span class="cat-desc">${c.description}</span>` : ''}
-          </a>`;
-        })}
+      <div class="teaser" data-reveal>
+        <div class="teaser-text">
+          <h2 id="soon-heading">${emptyCat.name} are on the way</h2>
+          <p>We’re adding a new range soon. Tell us which model you want and we’ll message you when it lands.</p>
+          <div class="hero-actions">
+            <a class="btn btn-light btn-lg" href="${waLink(s, `Hi ${s.store_name}, I’m looking for ${emptyCat.name.toLowerCase()}: `)}" target="_blank" rel="noopener">${icon('chat')} Request a model</a>
+            <a class="btn btn-glass btn-lg" href="${categoryUrl(emptyCat)}">See what’s coming</a>
+          </div>
+        </div>
+        <span class="teaser-road" aria-hidden="true"></span>
       </div>
     </div>
   </section>` : ''}
@@ -184,7 +287,7 @@ export async function product(ctx) {
   };
   const enquiry = `Hi ${s.store_name}, I’m interested in the ${p.name} (${money(p.price)}). Is it available?`;
 
-  return ctx.html(page(ctx, { title: p.name, description: descText, image: p.image ? ctx.abs(imageUrl(p.image)) : null, canonical, type: 'product', jsonld, cats }, h`
+  return ctx.html(page(ctx, { title: p.name, description: descText, image: p.image ? ctx.abs(imageUrl(p.image)) : null, canonical, type: 'product', jsonld, cats, bodyClass: 'page-product' }, h`
 <main id="main" class="wrap">
   <nav class="crumbs" aria-label="Breadcrumb">
     <a href="/shop">All models</a>
@@ -192,13 +295,14 @@ export async function product(ctx) {
   </nav>
   <div class="pdp">
     <div class="gallery" data-gallery>
-      <div class="gallery-main"><img src="${imageUrl(p.image)}" alt="${p.name}" width="900" height="900" data-gallery-main></div>
+      <div class="gallery-main ${isCutout(p.image) ? 'is-cutout' : 'is-photo'}" data-gallery-frame><img src="${imageUrl(p.image)}" alt="${p.name}" width="1200" height="900" fetchpriority="high" data-gallery-main></div>
       ${p.images.length > 1 ? h`<div class="gallery-thumbs" role="group" aria-label="Product photos">
-        ${p.images.map((img, i) => h`<button type="button" class="thumb" data-src="${imageUrl(img)}" aria-label="Show photo ${i + 1} of ${p.images.length}" aria-pressed="${i === 0 ? 'true' : 'false'}">
+        ${p.images.map((img, i) => h`<button type="button" class="thumb ${isCutout(img) ? 'is-cutout' : 'is-photo'}" data-src="${imageUrl(img)}" data-cut="${isCutout(img) ? '1' : '0'}" aria-label="Show photo ${i + 1} of ${p.images.length}" aria-pressed="${i === 0 ? 'true' : 'false'}">
           <img src="${imageUrl(img)}" alt="" loading="lazy" width="120" height="120"></button>`)}
       </div>` : ''}
     </div>
     <div class="pdp-info">
+      <p class="pcard-chips">${p.brand ? h`<span class="chip">${p.brand}</span>` : ''}${p.scale ? h`<span class="chip">${p.scale} scale</span>` : ''}${p.size ? h`<span class="chip">${p.size}</span>` : ''}</p>
       <h1 class="pdp-title">${p.name}</h1>
       <p class="pdp-price">${Number(p.compare_price) > Number(p.price) ? h`<s>${money(p.compare_price)}</s>` : ''} ${money(p.price)}</p>
       <p class="stock stock-${state.key}">${state.label}</p>

@@ -8,8 +8,8 @@ export const DEFAULT_SETTINGS = {
   email: 'info@ceyvola.com',
   site_url: '',
   announcement: 'Islandwide delivery. Cash on delivery available.',
-  hero_title: 'Die-cast airliners at 1:400, delivered anywhere in Sri Lanka.',
-  hero_text: 'Detailed metal models of the aircraft you fly on, each on its own clear display stand. Order online or on WhatsApp.',
+  hero_title: 'Collect the aircraft you fly on.',
+  hero_text: 'Die-cast metal airliners at 1:400 scale, each with its own clear display stand. Delivered to every district in Sri Lanka.',
   delivery_fee: '400',
   free_delivery_over: '0',
   delivery_time: '2–4 working days',
@@ -92,9 +92,12 @@ export const categoryUrl = (c) => '/shop/' + encodeURIComponent(c.slug);
 
 export function imageUrl(path) {
   if (!path) return '/assets/img/placeholder.svg';
-  if (path.startsWith('seed-')) return '/uploads/products/' + encodeURIComponent(path);
+  if (path.startsWith('seed-') || path.startsWith('cut-')) return '/uploads/products/' + encodeURIComponent(path);
   return '/media/' + encodeURIComponent(path);
 }
+
+/** Transparent-background photos (PNG/WebP) float on a backdrop; ordinary photos fill their frame. */
+export const isCutout = (path) => !!path && /\.(png|webp)$/i.test(path);
 
 export function stockState(p, s) {
   const stock = Number(p.stock);

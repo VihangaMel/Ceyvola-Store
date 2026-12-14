@@ -1,7 +1,6 @@
-/* Ceyvola storefront script: cart, product gallery, departures board. */
+/* Ceyvola storefront: header, model showcase, cart, gallery, departures board. */
 (() => {
   'use strict';
-  const base = document.body.dataset.base || '';
   const KEY = 'ceyvola_cart_v1';
   const MAX_QTY = 20;
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -9,6 +8,7 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const isCutoutUrl = (u) => /\.(png|webp)(\?|$)/i.test(String(u));
 
   /* ---------- Cart storage ---------- */
   let memoryCart = [];
@@ -30,9 +30,7 @@
       else items.push({ id, qty: Math.min(MAX_QTY, qty) });
       cart.write(items, true);
     },
-    set(id, qty) {
-      cart.write(cart.read().map((i) => (i.id === id ? { id, qty: Math.max(1, Math.min(MAX_QTY, qty)) } : i)));
-    },
+    set(id, qty) { cart.write(cart.read().map((i) => (i.id === id ? { id, qty: Math.max(1, Math.min(MAX_QTY, qty)) } : i))); },
     remove(id) { cart.write(cart.read().filter((i) => i.id !== id)); },
     count() { return cart.read().reduce((n, i) => n + i.qty, 0); },
   };
@@ -67,7 +65,7 @@
   /* ---------- Add to cart ---------- */
   document.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-add-to-cart]');
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     const id = Number(btn.dataset.addToCart);
     let qty = 1;
     if (btn.dataset.qtyInput) {
@@ -75,7 +73,14 @@
       qty = Math.max(1, Math.min(Number(input?.max) || MAX_QTY, Number(input?.value) || 1));
     }
     cart.add(id, qty);
-    toast(`${btn.dataset.name || 'Item'} added to your cart.`, { href: '/cart', label: 'View cart' });
+    toast(`${btn.dataset.name || 'Item'} added to your cart`, { href: '/cart', label: 'View cart' });
+    // Brief "Added" confirmation on the button itself
+    const label = btn.querySelector('span') || btn;
+    if (!btn.dataset.label) btn.dataset.label = label.textContent;
+    btn.classList.add('added');
+    label.textContent = 'Added';
+    clearTimeout(btn._t);
+    btn._t = setTimeout(() => { btn.classList.remove('added'); label.textContent = btn.dataset.label; }, 1600);
   });
 
   /* ---------- Quantity steppers on product page ---------- */
@@ -92,26 +97,170 @@
     input.addEventListener('change', clamp);
   });
 
-  /* ---------- Gallery ---------- */
+  /* ---------- Product gallery ---------- */
   $$('[data-gallery]').forEach((g) => {
     const main = $('[data-gallery-main]', g);
+    const frame = $('[data-gallery-frame]', g);
     $$('.thumb', g).forEach((t) => t.addEventListener('click', () => {
       main.src = t.dataset.src;
+      if (frame) {
+        frame.classList.toggle('is-cutout', t.dataset.cut === '1');
+        frame.classList.toggle('is-photo', t.dataset.cut !== '1');
+      }
       $$('.thumb', g).forEach((x) => x.setAttribute('aria-pressed', x === t ? 'true' : 'false'));
     }));
   });
 
-  /* ---------- Navigation ---------- */
+  /* ---------- Header: glass on scroll, mobile menu ---------- */
+  const header = $('[data-header]');
+  if (header) {
+    const onScroll = () => {
+      header.classList.toggle('is-scrolled', window.scrollY > 12);
+      document.body.classList.toggle('wa-show', window.scrollY > window.innerHeight * 0.9);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+  }
   const toggle = $('.nav-toggle');
   const nav = $('#main-nav');
+  const setNav = (open) => {
+    if (open && header && nav) nav.style.height = `${Math.max(240, window.innerHeight - header.getBoundingClientRect().bottom)}px`;
+    document.body.classList.toggle('nav-open', open);
+    toggle?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
   if (toggle && nav) {
-    toggle.addEventListener('click', () => {
-      const open = nav.classList.toggle('open');
-      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-      toggle.textContent = open ? 'Close' : 'Menu';
-    });
+    toggle.addEventListener('click', () => setNav(!document.body.classList.contains('nav-open')));
+    nav.addEventListener('click', (e) => { if (e.target.closest('a')) setNav(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('nav-open')) { setNav(false); toggle.focus(); } });
+    window.matchMedia('(min-width: 901px)').addEventListener('change', (m) => { if (m.matches) setNav(false); });
   }
   $$('[data-autosubmit]').forEach((s) => s.addEventListener('change', () => s.form.submit()));
+
+  /* ---------- Hero model showcase ---------- */
+  const showcase = $('[data-showcase]');
+  const dataEl = $('#showcase-data');
+  if (showcase && dataEl) {
+    let slides = [];
+    try { slides = JSON.parse(dataEl.textContent); } catch (e) { slides = []; }
+    const tabsWrap = $('.sc-tabs');
+    const tabs = $$('.sc-tab');
+    const plane = $('[data-sc-link]', showcase);
+    const img = $('[data-sc-img]', showcase);
+    const code = $('[data-sc-code]', showcase);
+    const add = $('[data-sc-add]', showcase);
+    const DUR = 6000;
+    let index = 0;
+    let timer = null;
+    let busy = false;
+
+    // Warm the cache so switching is instant
+    slides.slice(1).forEach((s) => { const i = new Image(); i.src = s.img; });
+
+    const fill = (s) => {
+      img.src = s.img;
+      img.alt = s.name;
+      plane.href = s.url;
+      plane.setAttribute('aria-label', s.name);
+      plane.classList.toggle('is-cutout', s.cut);
+      plane.classList.toggle('is-photo', !s.cut);
+      code.textContent = s.code;
+      $('[data-sc-brand]', showcase).textContent = s.brand;
+      const name = $('[data-sc-name]', showcase);
+      name.textContent = s.name;
+      name.href = s.url;
+      $('[data-sc-spec]', showcase).textContent = s.spec;
+      $('[data-sc-price]', showcase).textContent = s.price;
+      add.dataset.addToCart = s.id;
+      add.dataset.name = s.name;
+      clearTimeout(add._t);
+      delete add.dataset.label;
+      add.classList.remove('added');
+      add.disabled = !!s.out;
+      add.textContent = s.out ? 'Sold out' : 'Add to cart';
+    };
+
+    const go = async (next, user = false) => {
+      if (busy || next === index) return;
+      busy = true;
+      tabs.forEach((t, i) => t.setAttribute('aria-pressed', i === next ? 'true' : 'false'));
+      restartProgress();
+      if (!reduceMotion && plane.animate) {
+        // The current model climbs away; the next one flies in from the right
+        const out = plane.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(-14%, -12%) rotate(-6deg) scale(.92)', opacity: 0 }],
+          { duration: 420, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' });
+        await out.finished.catch(() => {});
+        code.style.opacity = '0';
+        fill(slides[next]);
+        await (img.decode ? img.decode().catch(() => {}) : Promise.resolve());
+        code.style.opacity = '';
+        const inn = plane.animate([{ transform: 'translate(18%, 10%) rotate(3deg) scale(.94)', opacity: 0 }, { transform: 'none', opacity: 1 }],
+          { duration: 700, easing: 'cubic-bezier(.2,.8,.2,1)' });
+        out.cancel();
+        await inn.finished.catch(() => {});
+      } else {
+        fill(slides[next]);
+      }
+      index = next;
+      busy = false;
+      if (user) stop();
+    };
+
+    const restartProgress = () => {
+      if (!tabsWrap) return;
+      tabsWrap.classList.remove('is-playing');
+      void tabsWrap.offsetWidth;
+      if (timer) tabsWrap.classList.add('is-playing');
+    };
+    const start = () => {
+      if (reduceMotion || slides.length < 2 || timer) return;
+      tabsWrap?.style.setProperty('--sc-dur', DUR + 'ms');
+      timer = setInterval(() => go((index + 1) % slides.length), DUR);
+      restartProgress();
+    };
+    const stop = () => {
+      clearInterval(timer);
+      timer = null;
+      tabsWrap?.classList.remove('is-playing');
+    };
+
+    tabs.forEach((t) => t.addEventListener('click', () => go(Number(t.dataset.scIndex), true)));
+    showcase.addEventListener('mouseenter', stop);
+    showcase.addEventListener('focusin', stop);
+    document.addEventListener('visibilitychange', () => (document.hidden ? stop() : start()));
+    start();
+
+    // Subtle tilt that follows the pointer on desktop
+    if (!reduceMotion && window.matchMedia('(pointer: fine)').matches) {
+      const hero = $('[data-hero]');
+      hero.addEventListener('pointermove', (e) => {
+        const r = hero.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width - 0.5;
+        const y = (e.clientY - r.top) / r.height - 0.5;
+        showcase.style.transform = `translate3d(${x * -14}px, ${y * -10}px, 0)`;
+      });
+      hero.addEventListener('pointerleave', () => { showcase.style.transform = ''; });
+      showcase.style.transition = 'transform .6s cubic-bezier(.2,.8,.2,1)';
+    }
+  }
+
+  /* ---------- Reveal on scroll ---------- */
+  const reveal = $$('[data-reveal]');
+  if (reveal.length) {
+    if (reduceMotion || !('IntersectionObserver' in window)) {
+      reveal.forEach((el) => el.classList.add('is-visible'));
+    } else {
+      // Stagger items that share a grid
+      $$('.product-grid, .bento').forEach((grid) => {
+        $$(':scope > [data-reveal]', grid).forEach((el, i) => el.style.setProperty('--d', `${Math.min(i, 6) * 70}ms`));
+      });
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((en) => {
+          if (en.isIntersecting) { en.target.classList.add('is-visible'); io.unobserve(en.target); }
+        });
+      }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+      reveal.forEach((el) => io.observe(el));
+    }
+  }
 
   /* ---------- Departures board ---------- */
   const board = $('[data-board]');
@@ -123,13 +272,13 @@
       tick();
       setInterval(tick, 20000);
     }
-    if (!reduceMotion) {
+    const runFlaps = () => {
       const CHARS = 'ABCDEFGHIJKLMNOPRSTUVWXYZ0123456789';
       const flaps = [];
       $$('.board-row', board).forEach((row, r) => {
         $$('.flap', row).forEach((f, c) => {
-          const start = r * 3 + Math.floor(c / 3);
-          flaps.push({ el: f, final: f.dataset.ch, start, end: start + 5 + Math.floor(Math.random() * 6) });
+          const startT = r * 3 + Math.floor(c / 3);
+          flaps.push({ el: f, final: f.dataset.ch, start: startT, end: startT + 5 + Math.floor(Math.random() * 6) });
           f.textContent = ' ';
         });
       });
@@ -151,6 +300,12 @@
         t++;
         if (!active) clearInterval(timer);
       }, 60);
+    };
+    if (!reduceMotion && 'IntersectionObserver' in window) {
+      const bio = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) { bio.disconnect(); runFlaps(); }
+      }, { threshold: 0.35 });
+      bio.observe(board);
     }
   }
 
@@ -217,7 +372,7 @@
     }
     list.innerHTML = (notes.length ? `<p class="cart-warning">${esc(notes.join(' '))}</p>` : '') + lines.map((l) => `
       <div class="cart-row" data-id="${l.id}">
-        <a href="${esc(l.url)}" tabindex="-1" aria-hidden="true"><img src="${esc(l.image)}" alt="" width="104" height="104"></a>
+        <a class="cart-thumb ${isCutoutUrl(l.image) ? 'is-cutout' : ''}" href="${esc(l.url)}" tabindex="-1" aria-hidden="true"><img src="${esc(l.image)}" alt="" width="112" height="88"></a>
         <div>
           <h2><a href="${esc(l.url)}">${esc(l.name)}</a></h2>
           <p class="muted">${esc(l.spec ? l.spec + ' — ' : '')}${fmt(l.price)} each</p>
@@ -279,7 +434,7 @@
     loadCart().then(({ lines, data }) => {
       const list = $('[data-summary-items]', summary);
       if (!lines.length) {
-        list.innerHTML = `<li>Your cart is empty. <a class="text-link" href="/shop">Browse models</a></li>`;
+        list.innerHTML = '<li>Your cart is empty. <a class="text-link" href="/shop">Browse models</a></li>';
         submit.disabled = true;
       } else {
         list.innerHTML = lines.map((l) => `<li><span>${esc(l.name)} <span class="muted">× ${l.qty}</span></span><span>${fmt(l.price * l.qty)}</span></li>`).join('');
@@ -296,25 +451,19 @@
       submit.disabled = true;
       submit.textContent = 'Placing your order…';
     });
-    // If the browser restores this page from history, re-enable the button.
     window.addEventListener('pageshow', () => { submit.disabled = !cart.read().length; syncMethod(); });
   }
+
   // Clear a field's error once the customer edits it
-  document.addEventListener('input', (ev) => {
-    const f = ev.target;
+  const clearError = (f) => {
     if (f.getAttribute && f.getAttribute('aria-invalid') === 'true') {
       f.removeAttribute('aria-invalid');
       const err = document.getElementById(f.getAttribute('aria-describedby') || '');
       if (err) err.hidden = true;
     }
-  });
-  document.addEventListener('change', (ev) => {
-    if (ev.target.tagName === 'SELECT' && ev.target.getAttribute('aria-invalid') === 'true') {
-      ev.target.removeAttribute('aria-invalid');
-      const err = document.getElementById(ev.target.getAttribute('aria-describedby') || '');
-      if (err) err.hidden = true;
-    }
-  });
+  };
+  document.addEventListener('input', (ev) => clearError(ev.target));
+  document.addEventListener('change', (ev) => { if (ev.target.tagName === 'SELECT') clearError(ev.target); });
   const focusAlert = $('[data-focus]');
   if (focusAlert) focusAlert.focus();
 

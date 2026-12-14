@@ -42,12 +42,27 @@
       canvas.width = Math.round(bmp.width * scale);
       canvas.height = Math.round(bmp.height * scale);
       const g = canvas.getContext('2d');
-      g.fillStyle = '#fff';
-      g.fillRect(0, 0, canvas.width, canvas.height);
       g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
       bmp.close();
+      // Photos with a transparent background stay transparent (they float on the product card).
+      let transparent = false;
+      if (file.type !== 'image/jpeg') {
+        const px = g.getImageData(0, 0, canvas.width, canvas.height).data;
+        for (let i = 3; i < px.length; i += 16) { if (px[i] < 250) { transparent = true; break; } }
+      }
+      let blob;
+      if (transparent) {
+        blob = await new Promise((r) => canvas.toBlob(r, 'image/webp', 0.9));
+        if (!blob || blob.type !== 'image/webp') blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+        if (!blob) return file;
+        const ext = blob.type === 'image/webp' ? '.webp' : '.png';
+        return new File([blob], file.name.replace(/\.\w+$/, '') + ext, { type: blob.type });
+      }
+      g.globalCompositeOperation = 'destination-over';
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, canvas.width, canvas.height);
       let q = 0.86;
-      let blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', q));
+      blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', q));
       while (blob && blob.size > 1_500_000 && q > 0.5) {
         q -= 0.1;
         blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', q));

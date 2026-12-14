@@ -584,7 +584,7 @@ ${Object.keys(errors).length ? h`<div class="flash flash-error" role="alert">Che
       <label class="upload">
         <span>Add photos</span>
         <input type="file" name="images" accept="image/jpeg,image/png,image/webp" multiple data-upload-preview>
-        <span class="hint">JPG, PNG or WebP. Square photos look best. Large photos are shrunk automatically before upload. Photos upload when you save.</span>
+        <span class="hint">JPG, PNG or WebP. For the floating look on product cards, use a PNG with a transparent background (remove.bg can make one). Large photos are shrunk automatically. Photos upload when you save.</span>
       </label>
       <div class="upload-preview" data-preview></div>
     </section>
