@@ -1,0 +1,24 @@
+{
+  // Ceyvola store on Cloudflare Workers (free plan)
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ceyvola",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./public"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ceyvola",
+      "database_id": "58d21150-027d-4acd-bc00-5c1b9e988ae4",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    // SHA-256 of the one-time admin setup key (the key itself is in README.md)
+    "SETUP_KEY_HASH": "5946999d51da26e5d0c597e86205e9ea544e691f3a3082890840ab62eec832b7"
+  },
+  "observability": { "enabled": true }
+}

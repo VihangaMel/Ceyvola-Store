@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+.dev.vars
+*.log
+SETUP-KEY.txt
+backup*.sql
+.DS_Store

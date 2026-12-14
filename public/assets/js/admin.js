@@ -1,0 +1,96 @@
+/* Ceyvola admin helpers */
+(() => {
+  'use strict';
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+  // Confirm destructive buttons
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-confirm]');
+    if (b && !window.confirm(b.dataset.confirm)) ev.preventDefault();
+  });
+
+  // Mobile menu
+  const t = $('.side-toggle');
+  const nav = $('#side-nav');
+  if (t && nav) t.addEventListener('click', () => {
+    const open = nav.classList.toggle('open');
+    t.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+
+  // Web address preview from the product name
+  const src = $('[data-slug-source]');
+  const target = $('[data-slug-target]');
+  const preview = $('[data-slug-preview]');
+  const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  if (src && target && preview) {
+    const sync = () => { preview.textContent = slugify(target.value || src.value) || 'your-product'; };
+    src.addEventListener('input', sync);
+    target.addEventListener('input', sync);
+  }
+
+  // Shrink chosen photos in the browser (max 1600 px, JPEG) so they upload fast
+  // and fit the database's 2 MB limit, then preview them.
+  const MAX_SIDE = 1600;
+  async function shrink(file) {
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+    try {
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+      if (scale === 1 && file.size < 900 * 1024) { bmp.close(); return file; }
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bmp.width * scale);
+      canvas.height = Math.round(bmp.height * scale);
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      bmp.close();
+      let q = 0.86;
+      let blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', q));
+      while (blob && blob.size > 1_500_000 && q > 0.5) {
+        q -= 0.1;
+        blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', q));
+      }
+      if (!blob) return file;
+      return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+    } catch (e) {
+      return file;
+    }
+  }
+  $$('[data-upload-preview]').forEach((input) => {
+    const box = $('[data-preview]');
+    const form = input.form;
+    const submits = form ? $$('button[type="submit"]', form) : [];
+    input.addEventListener('change', async () => {
+      if (input.dataset.busy) return;
+      input.dataset.busy = '1';
+      submits.forEach((b) => { b.disabled = true; });
+      box.textContent = 'Preparing photos…';
+      const files = Array.from(input.files).slice(0, 12);
+      const out = await Promise.all(files.map(shrink));
+      if (typeof DataTransfer !== 'undefined') {
+        const dt = new DataTransfer();
+        out.forEach((f) => dt.items.add(f));
+        input.files = dt.files;
+      }
+      box.innerHTML = '';
+      out.forEach((f) => {
+        const img = document.createElement('img');
+        img.alt = f.name;
+        img.src = URL.createObjectURL(f);
+        box.appendChild(img);
+      });
+      submits.forEach((b) => { b.disabled = false; });
+      delete input.dataset.busy;
+    });
+  });
+
+  // Warn before leaving a form with unsaved edits
+  let dirty = false;
+  $$('form[data-product-form], form.settings').forEach((f) => {
+    f.addEventListener('input', () => { dirty = true; });
+    f.addEventListener('submit', () => { dirty = false; });
+  });
+  window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+})();

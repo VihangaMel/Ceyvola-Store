@@ -1,0 +1,8 @@
+User-agent: *
+Disallow: /admin
+Disallow: /checkout
+Disallow: /order/
+Disallow: /pay/
+Disallow: /api/
+
+Sitemap: https://ceyvola.com/sitemap.xml

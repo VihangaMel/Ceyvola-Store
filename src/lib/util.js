@@ -1,0 +1,172 @@
+import { h, raw, esc } from './html.js';
+
+export const DEFAULT_SETTINGS = {
+  store_name: 'Ceyvola',
+  tagline: 'Die-cast scale models, delivered across Sri Lanka',
+  whatsapp: '+94761613423',
+  phone_display: '076 161 3423',
+  email: 'info@ceyvola.com',
+  site_url: '',
+  announcement: 'Islandwide delivery. Cash on delivery available.',
+  hero_title: 'Die-cast airliners at 1:400, delivered anywhere in Sri Lanka.',
+  hero_text: 'Detailed metal models of the aircraft you fly on, each on its own clear display stand. Order online or on WhatsApp.',
+  delivery_fee: '400',
+  free_delivery_over: '0',
+  delivery_time: '2–4 working days',
+  cod_enabled: '1',
+  bank_enabled: '0',
+  bank_details: '',
+  payhere_enabled: '0',
+  payhere_sandbox: '1',
+  payhere_merchant_id: '',
+  payhere_merchant_secret: '',
+  low_stock_threshold: '3',
+  facebook: '',
+  instagram: '',
+  tiktok: '',
+  about_text: 'Ceyvola is a Sri Lankan store for die-cast scale models. We started with 1:400 airliners from the airlines that fly in and out of Colombo, and we’re adding die-cast cars and more collectibles soon.\n\nEvery model is checked before it’s packed, and we deliver to every district in Sri Lanka.',
+  shipping_text: 'We deliver to all 25 districts in Sri Lanka by courier.\n\n- Delivery usually takes 2–4 working days after your order is confirmed.\n- The delivery fee is shown at checkout before you place your order.\n- We’ll message you on WhatsApp when your order is on its way.',
+  returns_text: 'If your model arrives damaged or isn’t what you ordered, message us on WhatsApp within 48 hours of delivery with a photo of the item and the box. We’ll arrange a replacement or a refund.\n\nModels must be unused and in their original packaging.',
+};
+
+export const DISTRICTS = ['Ampara', 'Anuradhapura', 'Badulla', 'Batticaloa', 'Colombo', 'Galle', 'Gampaha',
+  'Hambantota', 'Jaffna', 'Kalutara', 'Kandy', 'Kegalle', 'Kilinochchi', 'Kurunegala', 'Mannar', 'Matale',
+  'Matara', 'Monaragala', 'Mullaitivu', 'Nuwara Eliya', 'Polonnaruwa', 'Puttalam', 'Ratnapura', 'Trincomalee', 'Vavuniya'];
+
+export const ORDER_STATUSES = { new: 'New', confirmed: 'Confirmed', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled' };
+export const PAYMENT_STATUSES = { unpaid: 'Unpaid', paid: 'Paid', failed: 'Payment failed', refunded: 'Refunded' };
+
+export const money = (n) => 'Rs ' + Math.round(Number(n) || 0).toLocaleString('en-US');
+export const int = (v) => { const n = parseInt(String(v ?? '').replace(/[^\d-]/g, ''), 10); return Number.isFinite(n) ? n : 0; };
+export const digitsOnly = (v) => String(v ?? '').replace(/\D+/g, '');
+
+export function slugify(s) {
+  const out = String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  return out || 'item';
+}
+
+export function listOr(items) {
+  if (items.length <= 1) return items[0] || '';
+  return items.slice(0, -1).join(', ') + ' or ' + items[items.length - 1];
+}
+
+export function parseSpecs(text) {
+  return String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
+    const i = l.indexOf(':');
+    return i > 0 ? [l.slice(0, i).trim(), l.slice(i + 1).trim()] : ['', l];
+  });
+}
+
+/** Paragraphs from text with blank-line breaks; lines starting with "- " become a list. */
+export function formatText(text) {
+  const blocks = String(text || '').replace(/\r/g, '').trim().split(/\n\s*\n/);
+  return raw(blocks.map((b) => {
+    const lines = b.trim().split('\n');
+    if (lines.length && lines.every((l) => l.trim().startsWith('- '))) {
+      return '<ul>' + lines.map((l) => '<li>' + esc(l.trim().slice(2)) + '</li>').join('') + '</ul>';
+    }
+    return b.trim() ? '<p>' + esc(b.trim()).replace(/\n/g, '<br>') + '</p>' : '';
+  }).join(''));
+}
+
+/** Sri Lankan mobile number as 0XXXXXXXXX, or '' if invalid. */
+export function normalizePhone(rawPhone) {
+  let d = digitsOnly(rawPhone);
+  if (d.startsWith('0094')) d = d.slice(4);
+  else if (d.startsWith('94') && d.length === 11) d = d.slice(2);
+  if (d.length === 9) d = '0' + d;
+  return /^0\d{9}$/.test(d) ? d : '';
+}
+
+export function waDigits(phone) {
+  let d = digitsOnly(phone);
+  if (d.startsWith('0') && d.length === 10) d = '94' + d.slice(1);
+  return d;
+}
+
+export const waLink = (settings, text = '', phone = null) =>
+  'https://wa.me/' + waDigits(phone ?? settings.whatsapp) + (text ? '?text=' + encodeURIComponent(text) : '');
+
+export const productUrl = (p) => '/product/' + encodeURIComponent(p.slug);
+export const categoryUrl = (c) => '/shop/' + encodeURIComponent(c.slug);
+
+export function imageUrl(path) {
+  if (!path) return '/assets/img/placeholder.svg';
+  if (path.startsWith('seed-')) return '/uploads/products/' + encodeURIComponent(path);
+  return '/media/' + encodeURIComponent(path);
+}
+
+export function stockState(p, s) {
+  const stock = Number(p.stock);
+  const low = Math.max(1, int(s.low_stock_threshold));
+  if (stock <= 0) return { key: 'out', label: 'Sold out', board: 'SOLD OUT' };
+  if (stock <= low) return { key: 'low', label: `Only ${stock} left`, board: `LAST ${stock}` };
+  return { key: 'in', label: 'In stock', board: 'IN STOCK' };
+}
+
+export function deliveryFeeFor(subtotal, s) {
+  const fee = Math.max(0, int(s.delivery_fee));
+  const free = Math.max(0, int(s.free_delivery_over));
+  return free > 0 && subtotal >= free ? 0 : fee;
+}
+
+export function payhereReady(s) {
+  return s.payhere_enabled === '1' && s.payhere_merchant_id.trim() !== '' && s.payhere_merchant_secret.trim() !== '';
+}
+
+export function paymentMethods(s) {
+  const m = {};
+  if (s.cod_enabled === '1') m.cod = ['Cash on delivery', 'Pay the courier in cash when your order arrives.'];
+  if (s.bank_enabled === '1' && s.bank_details.trim() !== '') m.bank = ['Bank transfer', 'We’ll show our bank details after you place the order.'];
+  if (payhereReady(s)) m.card = ['Card payment', 'Pay securely online with Visa, Mastercard, Amex or eZ Cash through PayHere.'];
+  return m;
+}
+
+export const paymentLabel = (k) => ({ cod: 'Cash on delivery', bank: 'Bank transfer', card: 'Card (PayHere)', whatsapp: 'Arranged on WhatsApp' })[k] || k;
+
+export function orderWhatsappText(order, items, s) {
+  const lines = [`Hi ${s.store_name}, I’d like to confirm my order.`, '', `Order: ${order.ref}`];
+  for (const it of items) lines.push(`- ${it.name} x ${it.qty} = ${money(it.price * it.qty)}`);
+  lines.push(`Delivery: ${Number(order.delivery_fee) > 0 ? money(order.delivery_fee) : 'Free'}`);
+  lines.push(`Total: ${money(order.total)}`);
+  lines.push(`Payment: ${paymentLabel(order.payment_method)}`);
+  lines.push('');
+  lines.push(`Name: ${order.customer_name}`);
+  lines.push(`Phone: ${order.phone}`);
+  lines.push(`Address: ${order.address}, ${order.city}, ${order.district}`);
+  if (String(order.notes || '').trim()) lines.push(`Note: ${order.notes}`);
+  return lines.join('\n');
+}
+
+export const orderPath = (o) => `/order/${encodeURIComponent(o.ref)}?key=${encodeURIComponent(o.access_key)}`;
+
+/** Format a stored Sri Lanka time ("YYYY-MM-DD HH:MM:SS") */
+export function fmtDate(stored, opts) {
+  const d = new Date(String(stored).replace(' ', 'T') + 'Z');
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', ...opts }).format(d);
+}
+
+/** Current Sri Lanka time as a Date whose UTC fields hold local values */
+export const colomboNow = () => new Date(Date.now() + 330 * 60 * 1000);
+
+export function randomHex(bytes = 16) {
+  const a = new Uint8Array(bytes);
+  crypto.getRandomValues(a);
+  return [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Constant-time string compare */
+export function safeEqual(a, b) {
+  a = String(a); b = String(b);
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+export { h, raw, esc };
