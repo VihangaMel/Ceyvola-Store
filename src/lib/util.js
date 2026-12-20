@@ -25,12 +25,15 @@ export const DEFAULT_SETTINGS = {
   email_from: 'orders@ceyvola.com',
   email_customer: '1',
   resend_api_key: '',
+  ga_id: '',
+  google_verify: '',
   low_stock_threshold: '3',
   facebook: '',
   instagram: '',
   tiktok: '',
   about_text: 'Ceyvola is a Sri Lankan store for die-cast scale models. We started with airliners from the airlines that fly in and out of Colombo, and we’re adding die-cast cars and more collectibles soon.\n\nEvery model is checked before it’s packed, and we deliver to every district in Sri Lanka.',
   shipping_text: 'We deliver to all 25 districts in Sri Lanka by courier.\n\n- Delivery usually takes 2–4 working days after your order is confirmed.\n- The delivery charge depends on how many products you order. You’ll see it in your cart before you place the order.\n- We’ll message you on WhatsApp when your order is on its way.',
+  privacy_text: 'This page explains what we collect when you use our store, and why.\n\n## When you order\n\nWe ask for your name, mobile number, delivery address and, if you choose to give it, your email address. We use them to deliver your order, to contact you about it and to keep a record of the sale. We don’t sell your details or use them for advertising.\n\n## Who else sees them\n\n- The courier gets your name, phone number and address so they can deliver.\n- The companies that run our website, our emails and our card payments handle your details only to provide those services to us. We never see or store your card number.\n- WhatsApp handles the messages you send us there.\n\n## Your choices\n\nYou can ask us to show you, correct or delete the details we hold about you. Message us on WhatsApp or email us, and include your order number if you have one. We may need to keep some order records for our accounts.',
   returns_text: 'If your model arrives damaged or isn’t what you ordered, message us on WhatsApp within 48 hours of delivery with a photo of the item and the box. We’ll arrange a replacement or a refund.\n\nModels must be unused and in their original packaging.',
 };
 
@@ -72,11 +75,12 @@ export function productSpecs(p) {
   return [...extra, ...specs];
 }
 
-/** Paragraphs from text with blank-line breaks; lines starting with "- " become a list. */
+/** Paragraphs from text with blank-line breaks; lines starting with "- " become a list, and "## " a heading. */
 export function formatText(text) {
   const blocks = String(text || '').replace(/\r/g, '').trim().split(/\n\s*\n/);
   return raw(blocks.map((b) => {
     const lines = b.trim().split('\n');
+    if (lines.length === 1 && lines[0].startsWith('## ')) return '<h2>' + esc(lines[0].slice(3).trim()) + '</h2>';
     if (lines.length && lines.every((l) => l.trim().startsWith('- '))) {
       return '<ul>' + lines.map((l) => '<li>' + esc(l.trim().slice(2)) + '</li>').join('') + '</ul>';
     }

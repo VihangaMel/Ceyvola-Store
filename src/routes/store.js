@@ -35,7 +35,7 @@ export async function home(ctx) {
   const jsonld = { '@context': 'https://schema.org', '@type': 'Store', name: s.store_name, url: ctx.abs('/'), email: s.email, telephone: s.whatsapp, areaServed: 'LK', currenciesAccepted: 'LKR' };
 
   const slides = show.map((p) => ({
-    id: p.id, name: p.name, code: p.short_code || '', price: money(p.price), url: productUrl(p), paper: paperFor(p),
+    id: p.id, name: p.name, code: p.short_code || '', price: money(p.price), amount: Number(p.price), url: productUrl(p), paper: paperFor(p),
     img: imageUrl(p.image), cut: isCutout(p.image), out: Number(p.stock) <= 0,
   }));
   const first = slides[0];
@@ -60,7 +60,7 @@ export async function home(ctx) {
       <div class="hero-buy">
         <p class="hero-buy-name"><a href="${first.url}" data-sc-name>${first.name}</a></p>
         <p class="price" data-sc-price>${first.price}</p>
-        <button class="btn btn-light" type="button" data-add-to-cart="${first.id}" data-name="${first.name}" data-sc-add${first.out ? raw(' disabled') : ''}>${first.out ? 'Sold out' : 'Add to cart'}</button>
+        <button class="btn btn-light" type="button" data-add-to-cart="${first.id}" data-name="${first.name}" data-price="${first.amount}" data-sc-add${first.out ? raw(' disabled') : ''}>${first.out ? 'Sold out' : 'Add to cart'}</button>
       </div>` : ''}
       ${slides.length > 1 ? h`
       <div class="hero-picks" role="group" aria-label="Choose a product to preview">
@@ -217,7 +217,7 @@ export async function product(ctx) {
   const onSale = Number(p.compare_price) > Number(p.price);
 
   return ctx.html(page(ctx, { title: p.name, description: descText, image: p.image ? ctx.abs(imageUrl(p.image)) : null, canonical, type: 'product', jsonld, cats, bodyClass: 'page-product' }, h`
-<main id="main" class="wrap">
+<main id="main" class="wrap" data-product-id="${p.id}" data-product-name="${p.name}" data-product-price="${p.price}" data-product-brand="${p.brand}">
   <nav class="crumbs" aria-label="Breadcrumb">
     <a href="/shop">All Products</a>
     ${p.category_slug ? h`<span aria-hidden="true">/</span> <a href="/shop/${p.category_slug}">${p.category_name}</a>` : ''}
@@ -242,7 +242,7 @@ export async function product(ctx) {
           <input id="qty" type="number" inputmode="numeric" min="1" max="${Math.min(20, Number(p.stock))}" value="1">
           <button type="button" data-qty-step="1" aria-label="Increase quantity">+</button>
         </div>
-        <button class="btn btn-primary btn-lg" type="button" data-add-to-cart="${p.id}" data-name="${p.name}" data-qty-input="#qty">Add to cart</button>
+        <button class="btn btn-primary btn-lg" type="button" data-add-to-cart="${p.id}" data-name="${p.name}" data-price="${p.price}" data-qty-input="#qty">Add to cart</button>
       </div>
       <a class="btn btn-line btn-block" href="${waLink(s, enquiry)}" target="_blank" rel="noopener">${icon('chat')} Order or ask on WhatsApp</a>` : h`
       <a class="btn btn-primary btn-lg btn-block" href="${waLink(s, `Hi ${s.store_name}, please let me know when the ${p.name} is back in stock.`)}" target="_blank" rel="noopener">${icon('chat')} Tell me when it’s back</a>`}
@@ -512,9 +512,15 @@ export async function orderPage(ctx) {
 
   const emailed = isNew && !cancelled && (!card || paid) && customerMailReady(s) && order.email;
   const qty = items.reduce((n, it) => n + it.qty, 0);
+  // What the visitor counts and Google Analytics need for a completed order. No customer details.
+  const sale = isNew && !cancelled && (!card || paid) ? {
+    transaction_id: ref, value: order.subtotal, shipping: order.delivery_fee,
+    items: items.map((it) => ({ item_id: String(it.product_id || it.name), item_name: it.name, price: it.price, quantity: it.qty })),
+  } : null;
 
   return ctx.html(page(ctx, { title: `Order ${ref}`, bodyClass: 'page-order', cats, noindex: true }, h`
 <main id="main" class="wrap order-page"${isNew ? raw(' data-clear-cart') : ''}>
+  ${sale ? h`<script type="application/json" id="sale-data">${raw(JSON.stringify(sale).replace(/</g, '\\u003c'))}</script>` : ''}
   <div class="order-hero">
     ${heading}
     ${emailed ? h`<p class="order-mail">${icon('mail')} We’re emailing your order details to ${order.email}.</p>` : ''}
@@ -601,19 +607,28 @@ export async function payhereNotify(ctx) {
 }
 
 /* ---------- Info pages ---------- */
+/** The part of the privacy page about visitor counts, written from what's actually switched on. */
+const statsNotice = (s) => h`<div class="prose">
+  <h2>Visitor counts</h2>
+  <p>We count how many people visit each day, add something to their cart, start a checkout, place an order or open WhatsApp. These are daily totals that don’t identify you. Your cart and a note that you’ve been counted today are kept in your own browser.</p>
+  ${s.ga_id ? h`<p>We also use Google Analytics to see which pages and products are popular and how people find us. It uses cookies and collects details such as your device type and rough location. We don’t send Google your name, phone number, email or address, and advertising features are off. <a class="text-link" href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener">How Google uses this information</a></p>` : ''}
+  <p><button class="btn btn-line" type="button" data-stats-toggle hidden></button></p>
+</div>`;
+
 export async function infoPage(ctx) {
   const s = ctx.settings;
   const pages = {
     about: [`About ${s.store_name}`, 'about_text'],
     shipping: ['Delivery', 'shipping_text'],
     returns: ['Returns and damaged items', 'returns_text'],
+    privacy: ['Privacy', 'privacy_text'],
     contact: ['Contact us', null],
   };
   const entry = pages[ctx.params.page];
   if (!entry) return notFound(ctx);
   const [title, key] = entry;
   const cats = await activeCategories(ctx.db);
-  const body = key ? h`${ctx.params.page === 'shipping' ? h`<div class="callout">${icon('truck')}<p><strong>Delivery charge</strong>${deliveryText(s)}</p></div>` : ''}<div class="prose">${formatText(s[key])}</div>` : h`
+  const body = key ? h`${ctx.params.page === 'shipping' ? h`<div class="callout">${icon('truck')}<p><strong>Delivery charge</strong>${deliveryText(s)}</p></div>` : ''}<div class="prose">${formatText(s[key])}</div>${ctx.params.page === 'privacy' ? statsNotice(s) : ''}` : h`
     <p class="lede">The quickest way to reach us is WhatsApp. We usually reply within a few hours.</p>
     <div class="contact-list">
       <a class="contact-item" href="${waLink(s, `Hi ${s.store_name}, `)}" target="_blank" rel="noopener">${icon('chat')}<span><strong>WhatsApp</strong><span>${s.phone_display}</span></span></a>
@@ -632,7 +647,7 @@ export async function sitemap(ctx) {
   for (const c of await activeCategories(ctx.db)) urls.push(categoryUrl(c));
   const { results } = await ctx.db.prepare('SELECT slug FROM products WHERE is_active = 1').all();
   for (const p of results) urls.push(productUrl(p));
-  for (const pg of ['about', 'shipping', 'returns', 'contact']) urls.push(`/page/${pg}`);
+  for (const pg of ['about', 'shipping', 'returns', 'privacy', 'contact']) urls.push(`/page/${pg}`);
   const body = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
     + urls.map((u) => `  <url><loc>${h`${ctx.abs(u)}`}</loc></url>`).join('\n') + '\n</urlset>';
   return new Response(body, { headers: { 'Content-Type': 'application/xml; charset=utf-8' } });

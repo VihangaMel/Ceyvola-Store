@@ -10,6 +10,33 @@
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const isCutoutUrl = (u) => /\.(png|webp)(\?|$)/i.test(String(u));
 
+  /* ---------- Visitor counts and Google Analytics ---------- */
+  const statsOff = () => { try { return localStorage.getItem('cv_no_stats') === '1'; } catch (e) { return false; } };
+  const ownVisit = 'ownVisit' in document.body.dataset;
+
+  /** Counts a step once per visitor per day for the admin dashboard. Earlier steps are filled in, so the totals always add up. */
+  const FLOW = ['visit', 'cart', 'checkout', 'order'];
+  function count(step) {
+    if (ownVisit || statsOff() || navigator.webdriver) return;
+    const day = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+    let seen;
+    try {
+      seen = JSON.parse(localStorage.getItem('cv_counted') || '{}');
+      if (seen.day !== day || !Array.isArray(seen.steps)) seen = { day, steps: [] };
+      const steps = (step === 'whatsapp' ? ['visit', step] : FLOW.slice(0, FLOW.indexOf(step) + 1)).filter((s) => !seen.steps.includes(s));
+      if (!steps.length) return;
+      seen.steps.push(...steps);
+      localStorage.setItem('cv_counted', JSON.stringify(seen));
+      if (navigator.sendBeacon) navigator.sendBeacon('/api/hit', steps.join(','));
+      else fetch('/api/hit', { method: 'POST', body: steps.join(','), keepalive: true }).catch(() => {});
+    } catch (e) { /* storage blocked: not counted */ }
+  }
+  /** Sends a shopping event to Google Analytics, if it's switched on. */
+  const track = (name, params = {}) => { if (typeof window.gtag === 'function') window.gtag('event', name, params); };
+  const gaItem = (id, name, price, quantity) => ({ item_id: String(id), item_name: name, price: Number(price) || 0, quantity });
+  const gaItems = (items) => ({ currency: 'LKR', value: items.reduce((t, i) => t + i.price * i.quantity, 0), items });
+  const gaLines = (lines) => gaItems(lines.map((l) => gaItem(l.id, l.name, l.price, l.qty)));
+
   /* ---------- Cart storage ---------- */
   let memoryCart = [];
   const cart = {
@@ -94,6 +121,7 @@
     }
   }
 
+  let lastLines = [];
   const rowHtml = (l) => {
     const max = Math.min(MAX_QTY, l.stock);
     return `
@@ -130,6 +158,7 @@
       return;
     }
     const { lines, data, notes } = result;
+    lastLines = lines;
     const noteHtml = notes.length ? `<p class="cart-warning">${esc(notes.join(' '))}</p>` : '';
     if (!lines.length) {
       list.innerHTML = `${noteHtml}<div class="empty"><h2>Your cart is empty</h2><p>Add a product and it’ll show up here with the delivery charge.</p><p><a class="btn btn-primary" href="/shop">See all products</a></p></div>`;
@@ -152,7 +181,13 @@
       const row = ev.target.closest('.cart-row');
       if (!row) return;
       const id = Number(row.dataset.id);
-      if (ev.target.closest('[data-remove]')) { cart.remove(id); renderCart(root); return; }
+      if (ev.target.closest('[data-remove]')) {
+        const gone = lastLines.find((l) => l.id === id);
+        if (gone) track('remove_from_cart', gaLines([gone]));
+        cart.remove(id);
+        renderCart(root);
+        return;
+      }
       const step = ev.target.closest('[data-step]');
       if (!step) return;
       const input = $('input', row);
@@ -171,7 +206,7 @@
 
   /* ---------- Cart page ---------- */
   const cartPage = $('[data-cart-page]');
-  if (cartPage) { bindCart(cartPage); renderCart(cartPage); }
+  if (cartPage) { bindCart(cartPage); renderCart(cartPage).then(() => { if (lastLines.length) track('view_cart', gaLines(lastLines)); }); }
 
   /* ---------- Cart drawer ---------- */
   const drawer = $('#cart-drawer');
@@ -187,7 +222,7 @@
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
       ev.preventDefault();
       setNav(false);
-      openDrawer();
+      openDrawer().then(() => { if (lastLines.length) track('view_cart', gaLines(lastLines)); });
     }));
     $$('[data-close-cart]', drawer).forEach((b) => b.addEventListener('click', () => drawer.close()));
     drawer.addEventListener('click', (ev) => { if (ev.target === drawer) drawer.close(); });
@@ -203,6 +238,8 @@
       qty = Math.max(1, Math.min(Number(input?.max) || MAX_QTY, Number(input?.value) || 1));
     }
     cart.add(Number(btn.dataset.addToCart), qty);
+    count('cart');
+    track('add_to_cart', gaItems([gaItem(btn.dataset.addToCart, btn.dataset.name, btn.dataset.price, qty)]));
     if (canDrawer) openDrawer(`${btn.dataset.name || 'Item'} added`);
     else if (cartPage) renderCart(cartPage);
     const label = btn.querySelector('span') || btn;
@@ -296,6 +333,7 @@
       add.classList.remove('added');
       add.dataset.addToCart = s.id;
       add.dataset.name = s.name;
+      add.dataset.price = s.amount;
       add.disabled = !!s.out;
       add.textContent = s.out ? 'Sold out' : 'Add to cart';
     };
@@ -332,6 +370,7 @@
       }
       fillTotals(summary, lines, data);
       if (!lines.length) $('[data-delivery]', summary).textContent = '—';
+      else if (!$('[data-focus]')) { count('checkout'); track('begin_checkout', gaLines(lines)); } // not again when the form comes back with errors
     }).catch(() => {
       $('[data-summary-items]', summary).innerHTML = '<li>We couldn’t load your cart. Refresh the page to try again.</li>';
     });
@@ -361,6 +400,59 @@
 
   /* ---------- Order placed: empty the cart ---------- */
   if ($('[data-clear-cart]')) cart.write([]);
+
+  /* ---------- Page views, completed orders, WhatsApp ---------- */
+  count('visit');
+  const viewed = $('[data-product-id]');
+  if (viewed) {
+    const d = viewed.dataset;
+    track('view_item', gaItems([{ ...gaItem(d.productId, d.productName, d.productPrice, 1), ...(d.productBrand ? { item_brand: d.productBrand } : {}) }]));
+  }
+  const saleEl = $('#sale-data');
+  if (saleEl) {
+    try {
+      const sale = JSON.parse(saleEl.textContent);
+      const key = `cv_sale_${sale.transaction_id}`;
+      if (!localStorage.getItem(key)) { // refreshing the page doesn't count the order twice
+        localStorage.setItem(key, '1');
+        count('order');
+        track('purchase', { currency: 'LKR', ...sale });
+      }
+    } catch (e) { /* storage blocked */ }
+  }
+  const WA = 'https://wa.me/';
+  // The order page's WhatsApp link holds the customer's name, phone and address, and Google Analytics records the address
+  // of outside links that are clicked. So the page keeps the plain chat link, and the full one is opened separately.
+  const privateLinks = new WeakMap();
+  if (typeof window.gtag === 'function') {
+    $$(`.order-page a[href^="${WA}"]`).forEach((a) => { privateLinks.set(a, a.href); a.href = a.href.split('?')[0]; });
+  }
+  document.addEventListener('click', (ev) => {
+    const a = ev.target.closest(`a[href^="${WA}"]`);
+    if (!a) return;
+    count('whatsapp');
+    track('whatsapp_click', { link_text: a.textContent.trim().slice(0, 60) });
+    const full = privateLinks.get(a);
+    if (full) {
+      ev.preventDefault();
+      const open = document.createElement('a');
+      Object.assign(open, { href: full, target: '_blank', rel: 'noopener' });
+      open.click();
+    }
+  });
+
+  /* ---------- Privacy page: switch counting off on this device ---------- */
+  const statsToggle = $('[data-stats-toggle]');
+  if (statsToggle) {
+    const sync = () => { statsToggle.hidden = false; statsToggle.textContent = statsOff() ? 'Include my visits again' : 'Don’t count my visits on this device'; };
+    sync();
+    statsToggle.addEventListener('click', () => {
+      try {
+        if (statsOff()) localStorage.removeItem('cv_no_stats'); else localStorage.setItem('cv_no_stats', '1');
+      } catch (e) { return; }
+      location.reload(); // so Google Analytics starts or stops straight away
+    });
+  }
 
   updateCount(false);
   window.addEventListener('pageshow', (e) => { if (e.persisted) updateCount(false); });

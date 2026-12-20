@@ -14,7 +14,7 @@ const ICONS = {
 export const icon = (name) => raw(ICONS[name] || '');
 
 // Bump this when CSS/JS change so browsers fetch the new files.
-export const ASSET_V = '4';
+export const ASSET_V = '5';
 export const asset = (p) => `${p}?v=${ASSET_V}`;
 
 // Gemunu Libre (headings, names, prices) is drawn by Mooniak in Colombo and also covers Sinhala.
@@ -34,6 +34,8 @@ export function page(ctx, { title = '', description, image, canonical, type = 'w
   const path = ctx.url.pathname;
   const cur = (href) => (path === href ? raw(' aria-current="page"') : '');
   const q = path.startsWith('/shop') ? ctx.q('q').slice(0, 60) : '';
+  // While you're signed in to the admin, your own visits aren't counted.
+  const own = !!ctx.cookies.cv_admin;
   return h`<!doctype html>
 <html lang="en-LK">
 <head>
@@ -50,16 +52,18 @@ ${noindex ? raw('<meta name="robots" content="noindex">') : ''}
 <meta property="og:image" content="${img}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#10264A">
+${s.google_verify ? h`<meta name="google-site-verification" content="${s.google_verify}">` : ''}
 <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${FONTS}">
 ${preload ? h`<link rel="preload" as="image" href="${preload}" fetchpriority="high">` : ''}
 <link rel="stylesheet" href="${asset('/assets/css/site.css')}">
+${s.ga_id && !own ? h`<script src="${asset('/assets/js/analytics.js')}" data-ga="${s.ga_id}" defer></script>` : ''}
 <script src="${asset('/assets/js/site.js')}" defer></script>
 ${jsonld ? raw(`<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, '\\u003c')}</script>`) : ''}
 </head>
-<body class="${bodyClass}">
+<body class="${bodyClass}"${own ? raw(' data-own-visit') : ''}>
 <a class="skip-link" href="#main">Skip to content</a>
 ${s.announcement.trim() ? h`<div class="announce"><div class="wrap">${s.announcement}</div></div>` : ''}
 <header class="site-header" data-header>
@@ -116,6 +120,7 @@ function footer(ctx, cats) {
       <a href="/page/returns">Returns</a>
       <a href="/page/about">About us</a>
       <a href="/page/contact">Contact</a>
+      <a href="/page/privacy">Privacy</a>
     </nav>
     ${socials.length ? h`<nav aria-label="Social media">
       <h3>Follow us</h3>
@@ -168,7 +173,7 @@ export function productCard(p, s) {
   <p class="price">${money(p.price)}${onSale ? h` <s>${money(p.compare_price)}</s>` : ''}</p>
   ${state.key === 'out'
     ? h`<a class="btn btn-line btn-sm" href="${productUrl(p)}">View details</a>`
-    : h`<button class="btn btn-line btn-sm" type="button" data-add-to-cart="${p.id}" data-name="${p.name}" aria-label="Add ${p.name} to cart"><span>Add to cart</span></button>`}
+    : h`<button class="btn btn-line btn-sm" type="button" data-add-to-cart="${p.id}" data-name="${p.name}" data-price="${p.price}" aria-label="Add ${p.name} to cart"><span>Add to cart</span></button>`}
 </article>`;
 }
 

@@ -7,6 +7,8 @@ import { attachImages, saveSettings } from '../lib/queries.js';
 import { hashPassword, verifyPassword } from '../lib/ctx.js';
 import { adminRecipients, isEmail, mailReady, sendMail, sendOrderEmails, testEmail } from '../lib/email.js';
 import { brandSign, asset } from '../views/layout.js';
+import { RANGES, rangeKey, buildRange, loadStats } from '../lib/stats.js';
+import { trendChart, rankedBars, funnel, kpi, count, plural } from '../views/charts.js';
 
 const NOW = "datetime('now','+330 minutes')";
 const MAX_MEDIA_BYTES = 1_900_000; // D1 rows are limited to 2 MB
@@ -185,35 +187,70 @@ export async function logout(ctx) {
 export async function dashboard(ctx) {
   const s = ctx.settings;
   const db = ctx.db;
-  const now = colomboNow();
-  const monthStart = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01 00:00:00`;
-  const monthName = new Intl.DateTimeFormat('en-GB', { month: 'long', timeZone: 'UTC' }).format(now);
+  const range = buildRange(rangeKey(ctx.q('range')));
   const low = Math.max(1, int(s.low_stock_threshold));
-  const [newOrders, toShip, month, lowRes, recentRes] = await db.batch([
-    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'new'"),
-    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'confirmed'"),
-    db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS revenue FROM orders WHERE status != 'cancelled' AND created_at >= ?").bind(monthStart),
-    db.prepare('SELECT * FROM products WHERE is_active = 1 AND stock <= ? ORDER BY stock, name').bind(low),
-    db.prepare('SELECT o.*, (SELECT SUM(qty) FROM order_items WHERE order_id = o.id) AS items FROM orders o ORDER BY o.id DESC LIMIT 8'),
+  const [[newOrders, toShip, lowRes, recentRes], stats] = await Promise.all([
+    db.batch([
+      db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'new'"),
+      db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status = 'confirmed'"),
+      db.prepare('SELECT * FROM products WHERE is_active = 1 AND stock <= ? ORDER BY stock, name').bind(low),
+      db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 8'),
+    ]),
+    loadStats(db, range),
   ]);
   const lowStock = await attachImages(db, lowRes.results);
-  const m = month.results[0];
+  const { now, before } = stats;
+  const nNew = newOrders.results[0].n;
+  const nShip = toShip.results[0].n;
   const todo = [];
+  if (!stats.visitsReady) todo.push(['Run “npm run db:migrate” once on your Mac, so visitors can be counted.', '']);
   if (!Object.keys(paymentMethods(s)).length) todo.push(['Turn on a payment method so customers can check out.', '/admin/settings#payments']);
+  if (!mailReady(s)) todo.push(['Set up order emails, so you and your customers get an email for every order.', '/admin/settings#email']);
+  if (!s.ga_id) todo.push(['Connect Google Analytics to see where your visitors come from.', '/admin/settings#analytics']);
+  if (!s.google_verify) todo.push(['Add your store to Google Search Console, so it can be found on Google.', '/admin/settings#analytics']);
   if (!s.bank_details) todo.push(['Add your bank details to offer bank transfer.', '/admin/settings#payments']);
   if (!payhereReady(s)) todo.push(['Connect PayHere to accept card payments.', '/admin/settings#payments']);
   if (!s.site_url) todo.push(['Set your website address (https://ceyvola.com) so PayHere links are right.', '/admin/settings#store']);
-  if (!mailReady(s)) todo.unshift(['Set up order emails, so you and your customers get an email for every order.', '/admin/settings#email']);
 
   return adminPage(ctx, 'Dashboard', 'dashboard', h`
 <div class="page-head"><h1>Dashboard</h1><a class="btn btn-primary" href="/admin/products/new">Add a product</a></div>
-<div class="stats">
-  <a class="stat" href="/admin/orders?status=new"><span class="stat-n">${newOrders.results[0].n}</span><span class="stat-l">New orders to confirm</span></a>
-  <a class="stat" href="/admin/orders?status=confirmed"><span class="stat-n">${toShip.results[0].n}</span><span class="stat-l">Confirmed, waiting to ship</span></a>
-  <div class="stat"><span class="stat-n">${m.n}</span><span class="stat-l">Orders in ${monthName}</span></div>
-  <div class="stat"><span class="stat-n">${money(m.revenue)}</span><span class="stat-l">Sales in ${monthName} (excluding cancelled)</span></div>
+<div class="jobs">
+  <a class="job${nNew ? ' is-due' : ''}" href="/admin/orders?status=new"><strong>${nNew}</strong> new ${nNew === 1 ? 'order' : 'orders'} to confirm</a>
+  <a class="job${nShip ? ' is-due' : ''}" href="/admin/orders?status=confirmed"><strong>${nShip}</strong> confirmed, waiting to ship</a>
+  <a class="job${lowStock.length ? ' is-due' : ''}" href="/admin/products"><strong>${lowStock.length}</strong> ${lowStock.length === 1 ? 'product' : 'products'} low or sold out</a>
 </div>
+
+<div class="range-row">
+  <nav class="tabs" aria-label="Period">${Object.entries(RANGES).map(([k, r]) => h`<a href="/admin?range=${k}"${k === range.key ? raw(' aria-current="page"') : ''}>${r.tab}</a>`)}</nav>
+  <div class="range-links">
+    <a href="/admin/orders/export?from=${range.start}">Download orders for Excel</a>
+    ${s.ga_id ? h`<a href="https://analytics.google.com/" target="_blank" rel="noopener">Open Google Analytics</a>` : ''}
+  </div>
+</div>
+<section class="kpis" aria-label="Key numbers, ${range.name}">
+  ${kpi('Sales', money(now.sales), now.sales, before.sales, range)}
+  ${kpi('Orders', count(now.orders), now.orders, before.orders, range)}
+  ${kpi('Average order', now.orders ? money(now.average) : '–', now.average, before.average, range)}
+  ${kpi('Products sold', count(now.products), now.products, before.products, range)}
+  ${kpi('Visitors', count(now.visitors), now.visitors, before.visitors, range, stats.countingSince ? `Counting since ${stats.countingSince}` : '')}
+</section>
 <div class="grid-2">
+  <section class="card">${trendChart(stats.bars, range)}</section>
+  <section class="card">
+    <h2>From visit to order</h2>
+    ${now.visitors ? h`${funnel(now)}
+      <p class="chart-note">${plural(now.whatsapp, 'visitor')} also opened WhatsApp. Orders you take there aren’t counted here.</p>`
+      : h`<p class="muted">${stats.visitsReady ? 'Counting starts with your next visitor. Your own visits are left out while you’re signed in here.' : 'Visitors aren’t being counted yet. Run “npm run db:migrate” once on your Mac to start.'}</p>`}
+  </section>
+</div>
+<div class="grid-3">
+  <section class="card"><h2>Best sellers</h2>${rankedBars(stats.best, { label: (r) => (r.id ? h`<a href="/admin/products/${r.id}">${r.name}</a>` : r.name), note: (r) => money(r.sales), unit: ' sold', empty: `No products sold in the ${range.name}.` })}</section>
+  <section class="card"><h2>Orders by district</h2>${rankedBars(stats.districts, { empty: `No orders in the ${range.name}.` })}</section>
+  <section class="card"><h2>Orders by payment method</h2>${rankedBars(stats.payments, { label: (r) => paymentLabel(r.name), empty: `No orders in the ${range.name}.` })}</section>
+</div>
+<p class="chart-note">Sales include delivery. Cancelled and refunded orders, and card orders that weren’t paid, are left out.</p>
+
+<div class="grid-2 after-charts">
   <section class="card">
     <div class="card-head"><h2>Latest orders</h2><a href="/admin/orders">All orders</a></div>
     ${recentRes.results.length ? h`<table class="table">
@@ -239,10 +276,37 @@ export async function dashboard(ctx) {
     </section>
     ${todo.length ? h`<section class="card">
       <h2>Finish setting up</h2>
-      <ul class="todo">${todo.map(([t, href]) => h`<li><a href="${href}">${t}</a></li>`)}</ul>
+      <ul class="todo">${todo.map(([t, href]) => h`<li>${href ? h`<a href="${href}">${t}</a>` : t}</li>`)}</ul>
     </section>` : ''}
   </div>
 </div>`);
+}
+
+/* ---------- Orders download (opens in Excel and Google Sheets) ---------- */
+export async function ordersExport(ctx) {
+  const where = [];
+  const args = [];
+  const status = ctx.q('status');
+  const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (ORDER_STATUSES[status]) { where.push('o.status = ?'); args.push(status); }
+  if (isDay(ctx.q('from'))) { where.push('o.created_at >= ?'); args.push(ctx.q('from')); }
+  const { results } = await ctx.db.prepare(`SELECT o.*,
+      (SELECT group_concat(name || ' x ' || qty, '; ') FROM order_items WHERE order_id = o.id) AS products,
+      (SELECT SUM(qty) FROM order_items WHERE order_id = o.id) AS pieces
+    FROM orders o ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY o.id DESC`).bind(...args).all();
+  // Text a customer typed can't run as a spreadsheet formula: a leading = + - or @ gets a ' in front.
+  const cell = (v) => {
+    let t = String(v ?? '');
+    if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
+    return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const phone = (p) => String(p).replace(/^(\d{3})(\d{3})(\d{4})$/, '$1 $2 $3'); // spaces keep the first 0 in Excel
+  const head = ['Order', 'Date', 'Status', 'Payment method', 'Payment status', 'Customer', 'Mobile', 'Email', 'Address', 'City', 'District', 'Products', 'Quantity', 'Subtotal', 'Delivery', 'Total', 'Customer note'];
+  const rows = results.map((o) => [o.ref, o.created_at.slice(0, 16), ORDER_STATUSES[o.status] || o.status, paymentLabel(o.payment_method), PAYMENT_STATUSES[o.payment_status] || o.payment_status,
+    o.customer_name, phone(o.phone), o.email, o.address, o.city, o.district, o.products, o.pieces || 0, o.subtotal, o.delivery_fee, o.total, o.notes]);
+  const csv = '\uFEFF' + [head, ...rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  const day = colomboNow().toISOString().slice(0, 10);
+  return new Response(csv, { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="ceyvola-orders-${day}.csv"`, 'Cache-Control': 'no-store' } });
 }
 
 /* ---------- Orders ---------- */
@@ -266,7 +330,7 @@ export async function orders(ctx) {
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
 
   return adminPage(ctx, 'Orders', 'orders', h`
-<div class="page-head"><h1>Orders</h1></div>
+<div class="page-head"><h1>Orders</h1>${list.length ? h`<a class="btn" href="/admin/orders/export${ORDER_STATUSES[filter] ? `?status=${filter}` : ''}">Download for Excel</a>` : ''}</div>
 <div class="toolbar">
   <nav class="tabs" aria-label="Filter by status">
     <a href="/admin/orders"${!filter ? raw(' aria-current="page"') : ''}>All <span>${total}</span></a>
@@ -733,12 +797,20 @@ export async function settings(ctx) {
       delivery_fee: num('delivery_fee'), delivery_fee_extra: num('delivery_fee_extra'), free_delivery_over: num('free_delivery_over'), delivery_time: text('delivery_time', 60),
       cod_enabled: flag('cod_enabled'), bank_enabled: flag('bank_enabled'), bank_details: long('bank_details', 600),
       payhere_enabled: flag('payhere_enabled'), payhere_sandbox: flag('payhere_sandbox'), payhere_merchant_id: ctx.f('payhere_merchant_id').replace(/\D+/g, ''),
-      about_text: long('about_text'), shipping_text: long('shipping_text'), returns_text: long('returns_text'),
+      about_text: long('about_text'), shipping_text: long('shipping_text'), returns_text: long('returns_text'), privacy_text: long('privacy_text', 8000),
       facebook: text('facebook', 200), instagram: text('instagram', 200), tiktok: text('tiktok', 200),
     };
     const secret = ctx.f('payhere_merchant_secret');
     if (secret) v.payhere_merchant_secret = secret.slice(0, 200);
     if (ctx.has('payhere_clear_secret')) v.payhere_merchant_secret = '';
+
+    // Both boxes accept the plain code or the whole snippet Google shows
+    const gaIn = ctx.f('ga_id');
+    const verifyIn = ctx.f('google_verify');
+    v.ga_id = (gaIn.match(/\bG-[A-Z0-9]{4,20}\b/i) || [''])[0].toUpperCase();
+    v.google_verify = (verifyIn.match(/content\s*=\s*["']([\w-]{20,100})["']/) || verifyIn.match(/^(?:google-site-verification=)?([\w-]{20,100})$/) || ['', ''])[1];
+    if (gaIn && !v.ga_id) { errors.push('The Google Analytics Measurement ID should look like G-ABC1234567.'); v.ga_id = gaIn.slice(0, 60); }
+    if (verifyIn && !v.google_verify) { errors.push('The Search Console code isn’t right. Copy the whole HTML tag that Google shows you.'); v.google_verify = verifyIn.slice(0, 200); }
 
     const mailKey = ctx.f('resend_api_key');
     if (mailKey) v.resend_api_key = mailKey.slice(0, 200);
@@ -772,7 +844,7 @@ export async function settings(ctx) {
 <div class="page-head"><h1>Settings</h1></div>
 ${errors.length ? h`<div class="flash flash-error" role="alert"><strong>Nothing was saved yet.</strong>${errors.map((e) => h`<br>${e}`)}</div>` : ''}
 <nav class="tabs jump" aria-label="Settings sections">
-  <a href="#store">Store</a><a href="#home">Home page</a><a href="#delivery">Delivery</a><a href="#email">Order emails</a><a href="#payments">Payments</a><a href="#pages">Pages</a><a href="#social">Social</a>
+  <a href="#store">Store</a><a href="#home">Home page</a><a href="#delivery">Delivery</a><a href="#email">Order emails</a><a href="#payments">Payments</a><a href="#analytics">Analytics</a><a href="#pages">Pages</a><a href="#social">Social</a>
 </nav>
 <form method="post" class="settings stack-lg">
   ${csrf(ctx)}
@@ -850,12 +922,21 @@ ${errors.length ? h`<div class="flash flash-error" role="alert"><strong>Nothing 
       <p class="hint">PayHere sends payment results to <code>${ctx.abs('/payhere/notify')}</code>. Orders are marked paid automatically.</p>
     </fieldset>
   </section>
+  <section class="card stack" id="analytics">
+    <h2>Analytics</h2>
+    <p class="hint">The dashboard already counts your visitors and orders. Google adds where people come from, what they search for and which pages they read.</p>
+    <label>Google Analytics Measurement ID <input name="ga_id" value="${form.ga_id}" placeholder="G-ABC1234567" autocomplete="off" spellcheck="false">
+      <span class="hint">At analytics.google.com, create an account and a property for your store, then add a “Web” data stream for your website address. The ID is shown on the stream’s page. Product views, carts, checkouts and orders are sent automatically. Customer names, numbers and addresses are not.</span></label>
+    <label>Google Search Console code <input name="google_verify" value="${form.google_verify}" placeholder='&lt;meta name="google-site-verification" content="…" /&gt;' autocomplete="off" spellcheck="false">
+      <span class="hint">At search.google.com/search-console, add your website as a “URL prefix”, choose “HTML tag” and paste the tag here. Save, then click Verify there and submit <code>${ctx.abs('/sitemap.xml')}</code> under Sitemaps.</span></label>
+  </section>
   <section class="card stack" id="pages">
     <h2>Pages</h2>
-    <p class="hint">Leave a blank line between paragraphs. Start lines with “- ” for a bullet list.</p>
+    <p class="hint">Leave a blank line between paragraphs. Start lines with “- ” for a bullet list, or a line with “## ” for a heading.</p>
     <label>About us <textarea name="about_text" rows="5">${form.about_text}</textarea></label>
     <label>Delivery <textarea name="shipping_text" rows="5">${form.shipping_text}</textarea></label>
     <label>Returns <textarea name="returns_text" rows="5">${form.returns_text}</textarea></label>
+    <label>Privacy <textarea name="privacy_text" rows="9">${form.privacy_text}</textarea><span class="hint">Google Analytics requires a privacy page. A section about visitor counts is added below this text automatically.</span></label>
   </section>
   <section class="card stack" id="social">
     <h2>Social links</h2>

@@ -1,6 +1,6 @@
 # Ceyvola store on Cloudflare (free)
 
-This is the ceyvola.com store, built to run on Cloudflare's free plan. It has the shop, cart, checkout, WhatsApp ordering, order emails, PayHere card payments and the admin dashboard.
+This is the ceyvola.com store, built to run on Cloudflare's free plan. It has the shop, cart, checkout, WhatsApp ordering, order emails, PayHere card payments, and an admin dashboard with sales charts.
 
 - **Site code** runs on Cloudflare Workers.
 - **Orders, products, settings and photos** are stored in Cloudflare D1, a database that comes with the free plan. You don't need a credit card.
@@ -124,6 +124,8 @@ These are placeholders I set. Change them in the admin:
 | Show a product in the home page banner | Open it and tick **Show in the home page banner** (the first 4 are shown) |
 | Change the home page headline and text | **Settings → Home page** |
 | Add diecast cars | The **Diecast cars** category already exists. It shows "coming soon" until you add a car to it. |
+| See sales, visitors and best sellers | **Dashboard**. Choose 7 days, 30 days, 12 weeks or 12 months at the top. |
+| Download orders for Excel | **Orders → Download for Excel** |
 | See and update orders | **Orders**. If you cancel an order, its items go back into stock. |
 
 **How an order works:**
@@ -148,6 +150,26 @@ Cloudflare's free plan can't email customers, so the store sends its emails thro
 Until the key is added, orders work as normal but no emails go out. If an email can't be sent, the reason is added to the order's private notes, and you can send it again from the order page.
 
 The key is kept in the online database, not in the code, so it never goes to GitHub.
+
+## Visitors and Google Analytics
+
+**On the dashboard (nothing to set up).** The store counts how many people visit each day, add to cart, start a checkout, place an order or open WhatsApp. Each person counts once a day. Only daily totals are kept. Your own visits are left out while you're signed in to the admin.
+
+**Google Analytics (free).** Adds where visitors come from, what they search for and which pages they read.
+1. Go to analytics.google.com and sign in with a Google account.
+2. Create an account and a property for the store. Choose Sri Lanka time and Sri Lankan Rupee.
+3. Add a **Web** data stream with your website address.
+4. Copy the **Measurement ID** (it starts with `G-`) into **Settings → Analytics** in the store admin, and save.
+5. Open your store in a private window, then look at **Reports → Realtime** in Google Analytics. Full reports take a day or two to fill in.
+
+Product views, add to cart, checkouts and orders are sent automatically. Customer names, phone numbers, emails and addresses are never sent.
+
+**Google Search Console (free).** Helps your products show up in Google search.
+1. Go to search.google.com/search-console and add your website as a **URL prefix**.
+2. Choose **HTML tag**, copy the tag into **Settings → Analytics** and save.
+3. Go back and click **Verify**. Then open **Sitemaps** and add `sitemap.xml`.
+
+**Privacy page.** Google Analytics requires one, so the store now has it at `/page/privacy`. Read it and change the wording in **Settings → Pages** to match how you run the store.
 
 ## Card payments (PayHere)
 

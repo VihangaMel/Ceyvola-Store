@@ -2,6 +2,7 @@
 import { Ctx } from './lib/ctx.js';
 import * as store from './routes/store.js';
 import * as admin from './routes/admin.js';
+import { countVisit } from './lib/stats.js';
 
 // [method, pattern, handler, options]
 const ROUTES = [
@@ -11,6 +12,7 @@ const ROUTES = [
   ['GET', '/product/:slug', store.product],
   ['GET', '/cart', store.cart],
   ['GET', '/api/cart', store.apiCart],
+  ['POST', '/api/hit', countVisit, { noSettings: true }],
   ['GET', '/checkout', store.checkout],
   ['POST', '/checkout', store.checkout],
   ['GET', '/order/:ref', store.orderPage],
@@ -27,6 +29,7 @@ const ROUTES = [
   ['POST', '/admin/logout', admin.logout],
   ['GET', '/admin', admin.dashboard, { auth: true }],
   ['GET', '/admin/orders', admin.orders, { auth: true }],
+  ['GET', '/admin/orders/export', admin.ordersExport, { auth: true }],
   ['GET', '/admin/orders/:id', admin.orderDetail, { auth: true }],
   ['POST', '/admin/orders/:id', admin.orderDetail, { auth: true }],
   ['GET', '/admin/products', admin.products, { auth: true }],
