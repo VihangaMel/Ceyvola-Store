@@ -1,6 +1,6 @@
 # Ceyvola store on Cloudflare (free)
 
-This is the ceyvola.com store, built to run on Cloudflare's free plan. It has the shop, cart, checkout, WhatsApp ordering, PayHere card payments and the admin dashboard.
+This is the ceyvola.com store, built to run on Cloudflare's free plan. It has the shop, cart, checkout, WhatsApp ordering, order emails, PayHere card payments and the admin dashboard.
 
 - **Site code** runs on Cloudflare Workers.
 - **Orders, products, settings and photos** are stored in Cloudflare D1, a database that comes with the free plan. You don't need a credit card.
@@ -48,7 +48,7 @@ npm run setup
 
 The script:
 - creates the database
-- loads your 3 models
+- loads your 3 starter products
 - publishes the site to a test address like `https://ceyvola.<your-name>.workers.dev`
 - writes the database ID into `wrangler.jsonc`, which is why you do this step before pushing to GitHub
 
@@ -108,7 +108,7 @@ Changing prices, products, photos, orders and settings doesn't need GitHub. Do t
 ## Before you start selling
 
 These are placeholders I set. Change them in the admin:
-- **Delivery fee** is Rs 400 and **delivery time** is 2–4 working days (Settings → Delivery).
+- **Delivery charge** is Rs 400 for one product plus Rs 100 for each extra product, and **delivery time** is 2–4 working days (Settings → Delivery).
 - **Stock** is 10 for each model (Products).
 - **Returns policy** text offers a replacement or refund if a model arrives damaged and you're told within 48 hours (Settings → Pages). Change it to match your real policy.
 - **Bank transfer** is off until you add your bank details (Settings → Payments).
@@ -120,7 +120,9 @@ These are placeholders I set. Change them in the admin:
 | Change prices or stock | **Products**: edit the numbers in the table, then click **Save changes** |
 | Add a product, photos, specs | **Products → Add a product**. Large phone photos are shrunk automatically. |
 | Hide a product without deleting it | Open it and untick **Show in the store** |
-| Show a product on the home page departures board | Open it and tick **Feature on the home page board** |
+| Change the delivery charge | **Settings → Delivery**: set the charge for 1 product and the amount added for each extra one. The page shows what customers will pay. |
+| Show a product in the home page banner | Open it and tick **Show in the home page banner** (the first 4 are shown) |
+| Change the home page headline and text | **Settings → Home page** |
 | Add diecast cars | The **Diecast cars** category already exists. It shows "coming soon" until you add a car to it. |
 | See and update orders | **Orders**. If you cancel an order, its items go back into stock. |
 
@@ -129,8 +131,23 @@ These are placeholders I set. Change them in the admin:
 2. Stock goes down automatically.
 3. The customer taps **Confirm order on WhatsApp**, which sends the full order to 076 161 3423.
 4. New orders also show in the admin with a "new" badge.
+5. You get an email with the order. The customer gets a confirmation too, if they gave an email address. Card orders are emailed once the payment goes through.
 
-Email alerts aren't included. Cloudflare's free plan can't send email without extra setup.
+## Order emails (Resend)
+
+Cloudflare's free plan can't email customers, so the store sends its emails through Resend. Its free plan covers 100 emails a day. An order uses two: one to you and one to the customer.
+
+1. Create an account at resend.com.
+2. Open **Domains**, click **Add domain** and enter `ceyvola.com`.
+3. Resend shows a few DNS records. Add each one where your domain's DNS is managed (Spaceship, or Cloudflare once you've moved the nameservers). Don't delete the records that are already there.
+4. Wait until the domain says **Verified**.
+5. Open **API Keys** and create a key with **Sending access**.
+6. In the store admin, go to **Settings → Order emails**. Paste the key, enter the inbox where you want new orders, and save.
+7. Click **Send a test email**.
+
+Until the key is added, orders work as normal but no emails go out. If an email can't be sent, the reason is added to the order's private notes, and you can send it again from the order page.
+
+The key is kept in the online database, not in the code, so it never goes to GitHub.
 
 ## Card payments (PayHere)
 
@@ -161,7 +178,7 @@ A small store stays well inside these.
 
 | Path | What it is |
 |---|---|
-| `src/` | The site: pages, admin and PayHere code |
+| `src/` | The site: pages, admin, order email and PayHere code |
 | `public/` | CSS, JavaScript, icons and your product photos |
 | `migrations/` | Database tables and the starter catalogue |
 | `scripts/setup.mjs` | First-time setup, and connecting the domain |

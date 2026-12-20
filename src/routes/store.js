@@ -1,11 +1,12 @@
 import { h, raw, nl2br } from '../lib/html.js';
 import {
-  money, int, listOr, parseSpecs, formatText, normalizePhone, waLink, productUrl, categoryUrl, imageUrl, stockState,
-  deliveryFeeFor, paymentMethods, isCutout, paymentLabel, payhereReady, orderWhatsappText, DISTRICTS, PAYMENT_STATUSES, randomHex, safeEqual,
+  money, int, listOr, productSpecs, formatText, normalizePhone, waLink, productUrl, categoryUrl, imageUrl, stockState, paperFor,
+  deliveryFeeFor, deliveryText, paymentMethods, isCutout, paymentLabel, payhereReady, orderWhatsappText, DISTRICTS, PAYMENT_STATUSES, randomHex, safeEqual,
 } from '../lib/util.js';
 import { activeCategories, attachImages, findProductBySlug } from '../lib/queries.js';
-import { page, productCard, departuresBoard, icon, productImg } from '../views/layout.js';
+import { page, productGrid, categoryTabs, cartTotals, icon, asset, FONTS } from '../views/layout.js';
 import { payhereFields, payhereCheckoutUrl, payhereVerify, payhereAmount } from '../lib/payhere.js';
+import { sendOrderEmails, customerMailReady } from '../lib/email.js';
 
 const VISIBLE = 'p.is_active = 1 AND (c.id IS NULL OR c.is_active = 1)';
 
@@ -15,7 +16,7 @@ export async function notFound(ctx) {
 <main id="main" class="wrap page-narrow">
   <h1 class="page-title">We couldn’t find that page</h1>
   <p class="lede">The link may be old, or the item may no longer be listed.</p>
-  <p><a class="btn btn-primary" href="/shop">Browse all models</a></p>
+  <p><a class="btn btn-primary" href="/shop">See all products</a></p>
 </main>`), 404);
 }
 
@@ -27,169 +28,97 @@ export async function home(ctx) {
   const all = await attachImages(ctx.db, results);
   const featured = all.filter((p) => Number(p.is_featured) === 1);
   const show = (featured.length ? featured : all).slice(0, 4);
-  const board = (featured.length ? featured : all).slice(0, 6);
   const grid = all.slice(0, 8);
   const cats = await activeCategories(ctx.db);
-  const emptyCat = cats.find((c) => Number(c.product_count) === 0);
   const methods = paymentMethods(s);
+  const payNames = Object.values(methods).map((m) => m[0].toLowerCase());
   const jsonld = { '@context': 'https://schema.org', '@type': 'Store', name: s.store_name, url: ctx.abs('/'), email: s.email, telephone: s.whatsapp, areaServed: 'LK', currenciesAccepted: 'LKR' };
 
   const slides = show.map((p) => ({
-    id: p.id, name: p.name, brand: p.brand, code: p.short_code || '', price: money(p.price), url: productUrl(p),
-    img: imageUrl(p.image), cut: isCutout(p.image), spec: [p.scale && `${p.scale} scale`, p.size].filter(Boolean).join(', '),
-    out: Number(p.stock) <= 0,
+    id: p.id, name: p.name, code: p.short_code || '', price: money(p.price), url: productUrl(p), paper: paperFor(p),
+    img: imageUrl(p.image), cut: isCutout(p.image), out: Number(p.stock) <= 0,
   }));
   const first = slides[0];
-  const titleLen = String(s.hero_title).length;
-  const fee = int(s.delivery_fee);
-  const free = int(s.free_delivery_over);
-  const detailPhoto = all.find((p) => p.images.some((i) => i === 'seed-emirates-a380-2.jpg')) ? 'seed-emirates-a380-2.jpg' : (all.find((p) => p.images[1])?.images[1] || null);
-  const standPhoto = all.find((p) => p.images.some((i) => i === 'seed-srilankan-a320-1.jpg')) ? 'seed-srilankan-a320-1.jpg' : null;
 
   return ctx.html(page(ctx, { canonical: ctx.abs('/'), jsonld, bodyClass: 'home', cats, preload: first?.img }, h`
 <main id="main">
-  <section class="hero" data-hero>
-    <div class="hero-sky" aria-hidden="true"><span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span></div>
+  <section class="hero paper-${first?.paper || 'azure'}" data-hero>
     <div class="wrap hero-inner">
       <div class="hero-copy">
-        <h1 class="${titleLen > 44 ? 'h1-long' : ''}">${s.hero_title}</h1>
+        <h1>${s.hero_title}</h1>
         <p class="hero-lede">${s.hero_text}</p>
         <div class="hero-actions">
-          <a class="btn btn-light btn-lg" href="/shop"><span>Shop<span class="hide-sm"> the collection</span></span>${icon('arrow')}</a>
-          <a class="btn btn-glass btn-lg" href="${waLink(s, `Hi ${s.store_name}, I’d like to order a model.`)}" target="_blank" rel="noopener">${icon('chat')}<span><span class="hide-sm">Order on </span>WhatsApp</span></a>
+          <a class="btn btn-primary btn-lg" href="/shop">Shop all products</a>
+          <a class="btn btn-outline btn-lg" href="${waLink(s, `Hi ${s.store_name}, I’d like to place an order.`)}" target="_blank" rel="noopener">${icon('chat')} Order on WhatsApp</a>
         </div>
-        <ul class="hero-facts" aria-label="Why order from ${s.store_name}">
-          <li>${icon('truck')} Islandwide delivery</li>
-          ${methods.cod ? h`<li>${icon('cash')} Cash on delivery</li>` : ''}
-          <li>${icon('cube')} Die-cast metal</li>
-        </ul>
       </div>
       ${first ? h`
-      <div class="showcase" data-showcase>
-        <span class="showcase-code" data-sc-code aria-hidden="true">${first.code}</span>
-        <span class="showcase-glow" aria-hidden="true"></span>
-        <a class="showcase-plane ${first.cut ? 'is-cutout' : 'is-photo'}" href="${first.url}" data-sc-link aria-label="${first.name}">
-          <img src="${first.img}" alt="${first.name}" fetchpriority="high" decoding="async" width="1400" height="600" data-sc-img>
-        </a>
-        <div class="showcase-card">
-          <div>
-            <p class="sc-brand" data-sc-brand>${first.brand}</p>
-            <p class="sc-name"><a href="${first.url}" data-sc-name>${first.name}</a></p>
-            <p class="sc-spec" data-sc-spec>${first.spec}</p>
-          </div>
-          <div class="sc-foot">
-            <span class="sc-price" data-sc-price>${first.price}</span>
-            <button class="btn btn-ink btn-sm" type="button" data-add-to-cart="${first.id}" data-name="${first.name}" data-sc-add${first.out ? raw(' disabled') : ''}>${first.out ? 'Sold out' : 'Add to cart'}</button>
-          </div>
-        </div>
+      <a class="hero-model ${first.cut ? 'is-cutout' : 'is-photo'}" href="${first.url}" data-sc-link aria-label="${first.name}">
+        <span class="hero-code" data-sc-code aria-hidden="true" style="--len:${Math.max(3, first.code.length)}">${first.code}</span>
+        <img src="${first.img}" alt="" fetchpriority="high" decoding="async" width="1400" height="600" data-sc-img>
+      </a>
+      <div class="hero-buy">
+        <p class="hero-buy-name"><a href="${first.url}" data-sc-name>${first.name}</a></p>
+        <p class="price" data-sc-price>${first.price}</p>
+        <button class="btn btn-light" type="button" data-add-to-cart="${first.id}" data-name="${first.name}" data-sc-add${first.out ? raw(' disabled') : ''}>${first.out ? 'Sold out' : 'Add to cart'}</button>
       </div>` : ''}
-    </div>
-    ${slides.length > 1 ? h`
-    <div class="wrap">
-      <div class="sc-tabs" role="group" aria-label="Choose a model to preview">
-        ${slides.map((sl, i) => h`<button type="button" class="sc-tab" data-sc-index="${i}" aria-pressed="${i === 0 ? 'true' : 'false'}">
-          <span class="sc-thumb"><img src="${sl.img}" alt="" loading="lazy" width="120" height="60"></span>
-          <span class="sc-tab-text"><strong>${sl.code || sl.name}</strong><small>${sl.brand || sl.price}</small></span>
-          <span class="sc-progress" aria-hidden="true"></span>
+      ${slides.length > 1 ? h`
+      <div class="hero-picks" role="group" aria-label="Choose a product to preview">
+        ${slides.map((sl, i) => h`<button type="button" class="hero-pick" data-sc-index="${i}" aria-pressed="${i === 0 ? 'true' : 'false'}">
+          <img src="${sl.img}" alt="${sl.name}" width="120" height="60">
         </button>`)}
       </div>
+      <script type="application/json" id="showcase-data">${raw(JSON.stringify(slides).replace(/</g, '\\u003c'))}</script>` : ''}
     </div>
-    <script type="application/json" id="showcase-data">${raw(JSON.stringify(slides).replace(/</g, '\\u003c'))}</script>` : ''}
   </section>
 
-  <section class="section" aria-labelledby="models-heading">
+  <section class="terms" aria-label="Delivery and payment">
+    <div class="wrap terms-row">
+      <div>${icon('truck')}<p><strong>Delivery charge</strong>${deliveryText(s)}</p></div>
+      <div>${icon('clock')}<p><strong>${s.delivery_time}</strong>By courier to all 25 districts.</p></div>
+      <div>${icon('cash')}<p><strong>${methods.cod ? 'Pay when it arrives' : 'How to pay'}</strong>${methods.cod ? 'Cash to the courier at your door.' : `Choose ${listOr(payNames) || 'how to pay on WhatsApp'}.`}</p></div>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="products-heading">
     <div class="wrap">
-      <div class="section-head" data-reveal>
-        <div>
-          <h2 id="models-heading">The collection</h2>
-          <p class="section-sub">${all.length} ${all.length === 1 ? 'model' : 'models'} ready to ship, each ${s.delivery_time} from your door.</p>
-        </div>
-        <a class="btn btn-soft" href="/shop">View all ${icon('arrow')}</a>
+      <div class="section-head">
+        <h2 id="products-heading">All Products</h2>
+        ${all.length > grid.length ? h`<a class="text-link" href="/shop">See all ${all.length} products</a>` : ''}
       </div>
       ${grid.length
-        ? h`<div class="product-grid">${grid.map((p) => productCard(p, s))}</div>`
-        : h`<p class="empty">New models are being added. Message us on WhatsApp to ask what’s arriving next.</p>`}
+        ? productGrid(grid, s)
+        : h`<p class="lede">New products are being added. Message us on WhatsApp to ask what’s arriving next.</p>`}
     </div>
   </section>
 
-  <section class="section section-tint" aria-labelledby="why-heading">
+  ${cats.length > 1 ? h`
+  <section class="section section-tight" aria-labelledby="cats-heading">
     <div class="wrap">
-      <div class="section-head" data-reveal>
-        <div>
-          <h2 id="why-heading">Made to sit on your desk</h2>
-          <p class="section-sub">Small enough for a shelf, detailed enough to start a collection.</p>
-        </div>
-      </div>
-      <div class="bento">
-        ${board.length ? h`<div class="tile tile-board" data-reveal>
-          <div class="tile-text">
-            <h3>Live departures</h3>
-            <p>Every model on the board is in stock right now, at today’s price. Tap one to see it.</p>
-          </div>
-          ${departuresBoard(board, s)}
-        </div>` : ''}
-        ${detailPhoto ? h`<div class="tile tile-photo" data-reveal>
-          <img src="${imageUrl(detailPhoto)}" alt="" loading="lazy" width="960" height="960">
-          <div class="tile-text">
-            <h3>Die-cast, not plastic</h3>
-            <p>A heavy metal body with the airline’s livery printed on. 16 cm long at 1:400 scale.</p>
-          </div>
-        </div>` : ''}
-        <div class="tile tile-stand" data-reveal>
-          ${standPhoto ? h`<img src="${imageUrl(standPhoto)}" alt="" loading="lazy" width="526" height="526">` : ''}
-          <div class="tile-text">
-            <h3>Stand included</h3>
-            <p>Every model comes with its own clear display stand.</p>
-          </div>
-        </div>
-        <div class="tile tile-delivery" data-reveal>
-          <span class="tile-icon">${icon('truck')}</span>
-          <div class="tile-text">
-            <h3>All 25 districts</h3>
-            <p>Delivered in ${s.delivery_time}. ${fee > 0 ? `Delivery ${money(fee)}${free > 0 ? `, free over ${money(free)}` : ''}.` : 'Free delivery.'}</p>
-          </div>
-        </div>
-        <div class="tile tile-pay" data-reveal>
-          <div class="tile-text">
-            <h3>Pay the way you like</h3>
-            <p>Order on the site or straight on WhatsApp.</p>
-          </div>
-          <ul class="pay-chips">
-            ${Object.values(methods).map(([label]) => h`<li>${icon('check')} ${label}</li>`)}
-            <li>${icon('chat')} WhatsApp orders</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" aria-labelledby="how-heading">
-    <div class="wrap">
-      <div class="section-head" data-reveal><div><h2 id="how-heading">Order in three steps</h2></div></div>
-      <ol class="steps" data-reveal>
-        <li><span class="step-n">1</span><h3>Pick your models</h3><p>Add them to your cart. Every price includes the display stand.</p></li>
-        <li><span class="step-n">2</span><h3>Tell us where to deliver</h3><p>Choose ${listOr(Object.values(methods).map((m) => m[0].toLowerCase())) || 'how to pay'} at checkout.</p></li>
-        <li><span class="step-n">3</span><h3>Confirm on WhatsApp</h3><p>Send us your order number and we’ll dispatch it. It arrives in ${s.delivery_time}.</p></li>
-      </ol>
-    </div>
-  </section>
-
-  ${emptyCat ? h`
-  <section class="section section-flush" aria-labelledby="soon-heading">
-    <div class="wrap">
-      <div class="teaser" data-reveal>
-        <div class="teaser-text">
-          <h2 id="soon-heading">${emptyCat.name} are on the way</h2>
-          <p>We’re adding a new range soon. Tell us which model you want and we’ll message you when it lands.</p>
-          <div class="hero-actions">
-            <a class="btn btn-light btn-lg" href="${waLink(s, `Hi ${s.store_name}, I’m looking for ${emptyCat.name.toLowerCase()}: `)}" target="_blank" rel="noopener">${icon('chat')} Request a model</a>
-            <a class="btn btn-glass btn-lg" href="${categoryUrl(emptyCat)}">See what’s coming</a>
-          </div>
-        </div>
-        <span class="teaser-road" aria-hidden="true"></span>
+      <div class="section-head"><h2 id="cats-heading">Shop by category</h2></div>
+      <div class="cat-grid">
+        ${cats.map((c) => {
+          const lead = all.find((p) => p.category_id === c.id && isCutout(p.image) && !show.slice(0, 1).includes(p)) || all.find((p) => p.category_id === c.id && p.image);
+          const n = Number(c.product_count);
+          return h`<a class="cat-tile ${n ? `paper-${lead ? paperFor(lead) : 'cloud'}` : 'is-soon'}" href="${categoryUrl(c)}">
+            <span class="cat-text"><strong>${c.name}</strong><span>${n ? `${n} ${n === 1 ? 'product' : 'products'}` : 'Coming soon. Tell us which ones you want.'}</span></span>
+            ${lead ? h`<img class="${isCutout(lead.image) ? 'is-cutout' : 'is-photo'}" src="${imageUrl(lead.image)}" alt="" loading="lazy" width="560" height="280">` : ''}
+          </a>`;
+        })}
       </div>
     </div>
   </section>` : ''}
+
+  <section class="section section-tight" aria-labelledby="how-heading">
+    <div class="wrap how">
+      <h2 id="how-heading">How ordering works</h2>
+      <ol class="steps">
+        <li><h3>Add products to your cart</h3><p>The delivery charge updates as you add more, so you always see the full total.</p></li>
+        <li><h3>Tell us where to deliver</h3><p>Enter your address and choose ${listOr(payNames) || 'how to pay'}.</p></li>
+        <li><h3>Confirm on WhatsApp</h3><p>Send us your order number with one tap. We pack it and hand it to the courier.</p></li>
+      </ol>
+    </div>
+  </section>
 </main>`));
 }
 
@@ -208,56 +137,57 @@ export async function shop(ctx) {
   const args = [];
   if (category) { where.push('p.category_id = ?'); args.push(category.id); }
   if (q) {
-    where.push('(p.name LIKE ? OR p.brand LIKE ? OR p.short_code LIKE ? OR p.description LIKE ?)');
+    where.push('(p.name LIKE ? OR p.brand LIKE ? OR p.short_code LIKE ? OR p.scale LIKE ? OR p.description LIKE ?)');
     const like = `%${q}%`;
-    args.push(like, like, like, like);
+    args.push(like, like, like, like, like);
   }
   const order = { 'price-asc': 'p.price ASC, p.id', 'price-desc': 'p.price DESC, p.id', newest: 'p.created_at DESC, p.id DESC' }[sort] || 'p.is_featured DESC, p.sort_order, p.id';
   const { results } = await ctx.db.prepare(`SELECT p.* FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE ${where.join(' AND ')} ORDER BY ${order}`).bind(...args).all();
   const products = await attachImages(ctx.db, results);
   const cats = await activeCategories(ctx.db);
-  const title = category ? category.name : 'All models';
+  const title = category ? category.name : 'All Products';
   const base = category ? categoryUrl(category) : '/shop';
   const opt = (v, l) => h`<option value="${v}"${sort === v ? raw(' selected') : ''}>${l}</option>`;
-  const catLower = category ? category.name.toLowerCase() : 'a model';
+  const catLower = category ? category.name.toLowerCase() : 'a product';
 
   let content;
   if (products.length) {
-    content = h`<p class="result-count">${products.length} ${products.length === 1 ? 'model' : 'models'}${q ? ` matching “${q}”` : ''}</p>
-    <div class="product-grid">${products.map((p) => productCard(p, s))}</div>`;
+    content = productGrid(products, s);
   } else if (q) {
     content = h`<div class="empty">
-      <h2>No models match “${q}”</h2>
-      <p>Try a shorter search, like an aircraft type or airline name. Or ask us on WhatsApp — we may be able to get it.</p>
-      <p><a class="btn btn-ghost" href="${base}">Clear search</a>
-         <a class="btn btn-primary" href="${waLink(s, `Hi ${s.store_name}, do you have “${q}”?`)}" target="_blank" rel="noopener">Ask on WhatsApp</a></p>
+      <h2>Nothing matches “${q}”</h2>
+      <p>Try a shorter search, like a brand or a model name. Or ask us on WhatsApp, because we may be able to get it.</p>
+      <p><a class="btn btn-line" href="${base}">Clear search</a>
+         <a class="btn btn-primary" href="${waLink(s, `Hi ${s.store_name}, do you have “${q}”?`)}" target="_blank" rel="noopener">${icon('chat')} Ask on WhatsApp</a></p>
     </div>`;
   } else {
     content = h`<div class="empty">
-      <h2>${category ? `${category.name} are on the way` : 'New models are on the way'}</h2>
-      <p>We’re adding this range soon. Tell us which model you’re after and we’ll let you know when it lands.</p>
-      <p><a class="btn btn-primary" href="${waLink(s, `Hi ${s.store_name}, I’m looking for ${catLower}: `)}" target="_blank" rel="noopener">${icon('chat')} Request a model on WhatsApp</a>
-         <a class="btn btn-ghost" href="/shop">See available models</a></p>
+      <h2>${category ? `${category.name} are coming soon` : 'New products are coming soon'}</h2>
+      <p>Tell us which one you’re after and we’ll message you when it arrives.</p>
+      <p><a class="btn btn-primary" href="${waLink(s, `Hi ${s.store_name}, I’m looking for ${catLower}: `)}" target="_blank" rel="noopener">${icon('chat')} Request it on WhatsApp</a>
+         <a class="btn btn-line" href="/shop">See what’s in stock</a></p>
     </div>`;
   }
 
   return ctx.html(page(ctx, { title, description: category?.description || s.tagline, canonical: ctx.abs(base), cats }, h`
 <main id="main" class="wrap shop">
   <div class="shop-head">
-    <div>
-      <h1 class="page-title">${title}</h1>
-      ${category && category.description && products.length ? h`<p class="lede">${category.description}</p>` : ''}
-    </div>
+    <h1 class="page-title">${title}</h1>
+    ${category && category.description && products.length ? h`<p class="lede">${category.description}</p>` : ''}
+  </div>
+  <div class="shop-bar">
+    ${cats.length > 1 ? categoryTabs(cats, category?.slug) : h`<span></span>`}
     <form class="shop-tools" method="get" action="${base}" role="search">
-      <label class="visually-hidden" for="q">Search models</label>
-      <input id="q" type="search" name="q" value="${q}" placeholder="Search A380, Emirates…">
+      <label class="visually-hidden" for="q">Search ${title}</label>
+      <input id="q" type="search" name="q" value="${q}" placeholder="Search products" enterkeyhint="search">
       <label class="visually-hidden" for="sort">Sort by</label>
       <select id="sort" name="sort" data-autosubmit>
-        ${opt('featured', 'Featured first')}${opt('price-asc', 'Price: low to high')}${opt('price-desc', 'Price: high to low')}${opt('newest', 'Newest')}
+        ${opt('featured', 'Featured first')}${opt('newest', 'Newest first')}${opt('price-asc', 'Lowest price')}${opt('price-desc', 'Highest price')}
       </select>
-      <button class="btn btn-ghost" type="submit">Search</button>
+      <noscript><button class="btn btn-line" type="submit">Search</button></noscript>
     </form>
   </div>
+  ${products.length ? h`<p class="result-count" role="status">${products.length} ${products.length === 1 ? 'product' : 'products'}${q ? h` matching “${q}”. <a class="text-link" href="${base}">Clear search</a>` : ''}</p>` : ''}
   ${content}
 </main>`));
 }
@@ -268,15 +198,13 @@ export async function product(ctx) {
   const p = await findProductBySlug(ctx.db, ctx.params.slug);
   if (!p) return notFound(ctx);
   const state = stockState(p, s);
-  const specs = parseSpecs(p.specs);
+  const specs = productSpecs(p);
   const descText = String(p.description).replace(/\s+/g, ' ').trim();
   const { results: rel } = await ctx.db.prepare(`SELECT p.* FROM products p LEFT JOIN categories c ON c.id = p.category_id
-    WHERE ${VISIBLE} AND p.id != ? AND (p.category_id = ? OR ? IS NULL) ORDER BY p.is_featured DESC, p.sort_order LIMIT 4`)
-    .bind(p.id, p.category_id, p.category_id).all();
+    WHERE ${VISIBLE} AND p.id != ? ORDER BY (p.category_id IS ?) DESC, p.is_featured DESC, p.sort_order LIMIT 4`)
+    .bind(p.id, p.category_id).all();
   const related = await attachImages(ctx.db, rel);
   const cats = await activeCategories(ctx.db);
-  const fee = int(s.delivery_fee);
-  const free = int(s.free_delivery_over);
   const canonical = ctx.abs(productUrl(p));
   const jsonld = {
     '@context': 'https://schema.org', '@type': 'Product', name: p.name,
@@ -286,15 +214,16 @@ export async function product(ctx) {
       availability: state.key === 'out' ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock' },
   };
   const enquiry = `Hi ${s.store_name}, I’m interested in the ${p.name} (${money(p.price)}). Is it available?`;
+  const onSale = Number(p.compare_price) > Number(p.price);
 
   return ctx.html(page(ctx, { title: p.name, description: descText, image: p.image ? ctx.abs(imageUrl(p.image)) : null, canonical, type: 'product', jsonld, cats, bodyClass: 'page-product' }, h`
 <main id="main" class="wrap">
   <nav class="crumbs" aria-label="Breadcrumb">
-    <a href="/shop">All models</a>
+    <a href="/shop">All Products</a>
     ${p.category_slug ? h`<span aria-hidden="true">/</span> <a href="/shop/${p.category_slug}">${p.category_name}</a>` : ''}
   </nav>
   <div class="pdp">
-    <div class="gallery" data-gallery>
+    <div class="gallery paper-${paperFor(p)}" data-gallery>
       <div class="gallery-main ${isCutout(p.image) ? 'is-cutout' : 'is-photo'}" data-gallery-frame><img src="${imageUrl(p.image)}" alt="${p.name}" width="1200" height="900" fetchpriority="high" data-gallery-main></div>
       ${p.images.length > 1 ? h`<div class="gallery-thumbs" role="group" aria-label="Product photos">
         ${p.images.map((img, i) => h`<button type="button" class="thumb ${isCutout(img) ? 'is-cutout' : 'is-photo'}" data-src="${imageUrl(img)}" data-cut="${isCutout(img) ? '1' : '0'}" aria-label="Show photo ${i + 1} of ${p.images.length}" aria-pressed="${i === 0 ? 'true' : 'false'}">
@@ -302,9 +231,8 @@ export async function product(ctx) {
       </div>` : ''}
     </div>
     <div class="pdp-info">
-      <p class="pcard-chips">${p.brand ? h`<span class="chip">${p.brand}</span>` : ''}${p.scale ? h`<span class="chip">${p.scale} scale</span>` : ''}${p.size ? h`<span class="chip">${p.size}</span>` : ''}</p>
       <h1 class="pdp-title">${p.name}</h1>
-      <p class="pdp-price">${Number(p.compare_price) > Number(p.price) ? h`<s>${money(p.compare_price)}</s>` : ''} ${money(p.price)}</p>
+      <p class="pdp-price">${money(p.price)}${onSale ? h` <s>${money(p.compare_price)}</s>` : ''}</p>
       <p class="stock stock-${state.key}">${state.label}</p>
       ${state.key !== 'out' ? h`
       <div class="buy-row">
@@ -316,18 +244,17 @@ export async function product(ctx) {
         </div>
         <button class="btn btn-primary btn-lg" type="button" data-add-to-cart="${p.id}" data-name="${p.name}" data-qty-input="#qty">Add to cart</button>
       </div>
-      <a class="btn btn-wa btn-block" href="${waLink(s, enquiry)}" target="_blank" rel="noopener">${icon('chat')} Order or ask on WhatsApp</a>` : h`
-      <a class="btn btn-primary btn-block" href="${waLink(s, `Hi ${s.store_name}, please let me know when the ${p.name} is back in stock.`)}" target="_blank" rel="noopener">${icon('chat')} Tell me when it’s back</a>`}
-      <p class="pdp-delivery">${icon('truck')} Islandwide delivery in ${s.delivery_time}.
-        ${fee > 0 ? `Delivery ${money(fee)}${free > 0 ? `, free on orders over ${money(free)}` : ''}.` : 'Free delivery.'}</p>
+      <a class="btn btn-line btn-block" href="${waLink(s, enquiry)}" target="_blank" rel="noopener">${icon('chat')} Order or ask on WhatsApp</a>` : h`
+      <a class="btn btn-primary btn-lg btn-block" href="${waLink(s, `Hi ${s.store_name}, please let me know when the ${p.name} is back in stock.`)}" target="_blank" rel="noopener">${icon('chat')} Tell me when it’s back</a>`}
+      <div class="pdp-delivery">${icon('truck')}<p><strong>Delivered in ${s.delivery_time}, anywhere in Sri Lanka</strong>${deliveryText(s)}</p></div>
       ${specs.length ? h`<h2 class="pdp-sub">Specifications</h2>
       <dl class="specs">${specs.map(([k, v]) => h`<div><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>` : ''}
-      ${String(p.description).trim() ? h`<h2 class="pdp-sub">About this model</h2><div class="prose">${formatText(p.description)}</div>` : ''}
+      ${descText ? h`<h2 class="pdp-sub">Description</h2><div class="prose">${formatText(p.description)}</div>` : ''}
     </div>
   </div>
   ${related.length ? h`<section class="section related" aria-labelledby="related-heading">
-    <h2 id="related-heading">More models</h2>
-    <div class="product-grid">${related.map((r) => productCard(r, s))}</div>
+    <div class="section-head"><h2 id="related-heading">More products</h2></div>
+    ${productGrid(related, s)}
   </section>` : ''}
 </main>`));
 }
@@ -342,23 +269,11 @@ export async function cart(ctx) {
     <div class="cart-items" data-cart-items><p class="loading">Loading your cart…</p></div>
     <aside class="summary" data-cart-summary hidden>
       <h2>Order summary</h2>
-      <dl class="totals">
-        <div><dt>Subtotal</dt><dd data-subtotal>—</dd></div>
-        <div><dt>Delivery</dt><dd data-delivery>—</dd></div>
-        <div class="grand"><dt>Total</dt><dd data-total>—</dd></div>
-      </dl>
-      <p class="summary-note" data-free-note hidden></p>
-      <a class="btn btn-primary btn-lg btn-block" href="/checkout">Continue to checkout</a>
-      <p class="summary-note">Islandwide delivery in ${ctx.settings.delivery_time}.</p>
+      ${cartTotals()}
+      <a class="btn btn-primary btn-lg btn-block" href="/checkout">Go to checkout</a>
+      <p class="summary-note">Delivered anywhere in Sri Lanka in ${ctx.settings.delivery_time}.</p>
     </aside>
   </div>
-  <template id="cart-empty">
-    <div class="empty">
-      <h2>Your cart is empty</h2>
-      <p>Pick a model from the collection and it’ll show up here.</p>
-      <p><a class="btn btn-primary" href="/shop">Browse models</a></p>
-    </div>
-  </template>
 </main>`));
 }
 
@@ -366,17 +281,21 @@ export async function apiCart(ctx) {
   const ids = [...new Set(ctx.q('ids').split(',').map((x) => parseInt(x, 10)).filter((n) => n > 0))].slice(0, 50);
   let items = [];
   if (ids.length) {
-    const { results } = await ctx.db.prepare(`SELECT p.id, p.name, p.slug, p.price, p.stock, p.scale, p.size
+    const { results } = await ctx.db.prepare(`SELECT p.id, p.name, p.slug, p.price, p.stock
       FROM products p LEFT JOIN categories c ON c.id = p.category_id
       WHERE p.id IN (${ids.map(() => '?').join(',')}) AND ${VISIBLE}`).bind(...ids).all();
     items = (await attachImages(ctx.db, results)).map((r) => ({
       id: r.id, name: r.name, price: r.price, stock: r.stock,
-      spec: [r.scale, r.size].filter(Boolean).join(' scale, '),
       image: imageUrl(r.image), url: productUrl(r),
     }));
   }
   const s = ctx.settings;
-  return ctx.json({ items, delivery_fee: Math.max(0, int(s.delivery_fee)), free_delivery_over: Math.max(0, int(s.free_delivery_over)) });
+  return ctx.json({
+    items,
+    delivery_fee: Math.max(0, int(s.delivery_fee)),
+    delivery_fee_extra: Math.max(0, int(s.delivery_fee_extra)),
+    free_delivery_over: Math.max(0, int(s.free_delivery_over)),
+  });
 }
 
 /* ---------- Checkout ---------- */
@@ -421,8 +340,9 @@ export async function checkout(ctx) {
 
     const products = new Map();
     let subtotal = 0;
+    const totalQty = entries.reduce((n, [, qty]) => n + qty, 0);
     if (!entries.length) {
-      errors.cart = 'Your cart is empty. Add a model before checking out.';
+      errors.cart = 'Your cart is empty. Add a product before checking out.';
     } else {
       const ids = entries.map(([id]) => id);
       const { results } = await ctx.db.prepare(`SELECT p.* FROM products p LEFT JOIN categories c ON c.id = p.category_id
@@ -441,7 +361,7 @@ export async function checkout(ctx) {
     }
 
     if (!Object.keys(errors).length) {
-      const fee = deliveryFeeFor(subtotal, s);
+      const fee = deliveryFeeFor(subtotal, totalQty, s);
       const key = randomHex(16);
       const stmts = [
         ctx.db.prepare(`INSERT INTO orders (access_key, customer_name, phone, email, address, city, district, notes, subtotal, delivery_fee, total, payment_method)
@@ -455,14 +375,20 @@ export async function checkout(ctx) {
         // The CHECK (stock >= 0) constraint aborts the whole batch if stock ran out meanwhile.
         stmts.push(ctx.db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?').bind(qty, id));
       }
+      let placed = false;
       try {
         await ctx.db.batch(stmts);
-        const order = await ctx.db.prepare('SELECT ref FROM orders WHERE access_key = ?').bind(key).first();
-        if (old.payment === 'card') return ctx.redirect(`/pay/${order.ref}?key=${key}`);
-        return ctx.redirect(`/order/${order.ref}?key=${key}&new=1`);
+        placed = true;
       } catch (e) {
         console.error('Checkout failed', e);
         errors.cart = 'Stock changed while you were checking out. Review your cart and try again.';
+      }
+      if (placed) {
+        const order = await ctx.db.prepare('SELECT id, ref FROM orders WHERE access_key = ?').bind(key).first();
+        // Card orders are emailed once PayHere confirms the payment (see payhereNotify).
+        if (old.payment === 'card') return ctx.redirect(`/pay/${order.ref}?key=${key}`);
+        ctx.exec.waitUntil(sendOrderEmails(ctx, order.id));
+        return ctx.redirect(`/order/${order.ref}?key=${key}&new=1`);
       }
     }
   }
@@ -498,12 +424,13 @@ export async function checkout(ctx) {
           <div class="field">
             <label for="phone">Mobile number</label>
             <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="07X XXX XXXX" required value="${old.phone}"${inv('phone')}>
-            <p class="hint">We’ll use this for WhatsApp updates and the courier.</p>
+            <p class="hint">For WhatsApp updates and the courier.</p>
             ${fe('phone')}
           </div>
           <div class="field">
             <label for="email">Email <span class="optional" data-email-optional>(optional)</span></label>
-            <input id="email" name="email" type="email" autocomplete="email" value="${old.email}"${inv('email')}>
+            <input id="email" name="email" type="email" inputmode="email" autocomplete="email" value="${old.email}"${inv('email')}>
+            ${customerMailReady(s) ? h`<p class="hint">We’ll email your order confirmation here.</p>` : ''}
             ${fe('email')}
           </div>
         </div>
@@ -541,16 +468,11 @@ export async function checkout(ctx) {
       </fieldset>
     </div>
     <aside class="summary" data-checkout-summary>
-      <h2>Your order</h2>
+      <div class="summary-head"><h2>Your order</h2><a class="text-link" href="/cart">Edit cart</a></div>
       <ul class="summary-items" data-summary-items><li class="loading">Loading…</li></ul>
-      <dl class="totals">
-        <div><dt>Subtotal</dt><dd data-subtotal>—</dd></div>
-        <div><dt>Delivery</dt><dd data-delivery>—</dd></div>
-        <div class="grand"><dt>Total</dt><dd data-total>—</dd></div>
-      </dl>
+      ${cartTotals()}
       <button class="btn btn-primary btn-lg btn-block" type="submit" data-submit-label>Place order</button>
-      <p class="summary-note">After you place the order you’ll get an order number and a button to confirm it with us on WhatsApp.</p>
-      <a class="text-link" href="/cart">Edit cart</a>
+      <p class="summary-note">Next you’ll get an order number and a button to confirm it with us on WhatsApp.</p>
     </aside>
   </form>
 </main>`), Object.keys(errors).length ? 422 : 200);
@@ -580,21 +502,25 @@ export async function orderPage(ctx) {
   if (cancelled) heading = h`<h1 class="page-title">Order ${ref} was cancelled</h1><p class="lede">If this is a mistake, message us on WhatsApp and we’ll sort it out.</p>`;
   else if (card && ctx.q('cancelled') === '1' && !paid) heading = h`<h1 class="page-title">Your card payment wasn’t completed</h1><p class="lede">Order ${ref} is saved. You can try the payment again, or message us on WhatsApp to pay another way.</p>`;
   else if (card && paid) heading = h`<h1 class="page-title">Payment received. Thank you!</h1><p class="lede">Order <strong>${ref}</strong> is paid and we’re getting it ready. We’ll message you on WhatsApp when it ships.</p>`;
-  else if (card && ctx.q('paid') === '1') heading = h`<h1 class="page-title">Thanks! We’re confirming your payment</h1><p class="lede">PayHere is sending us the result for order <strong>${ref}</strong>. This usually takes a few seconds — refresh this page to see the update.</p>`;
-  else heading = h`<h1 class="page-title">Order ${ref} is placed</h1><p class="lede">Send it to us on WhatsApp so we can confirm and dispatch it. Keep this page — it has your order details.</p>`;
+  else if (card && ctx.q('paid') === '1') heading = h`<h1 class="page-title">Thanks! We’re confirming your payment</h1><p class="lede">PayHere is sending us the result for order <strong>${ref}</strong>. This usually takes a few seconds. Refresh this page to see the update.</p>`;
+  else heading = h`<h1 class="page-title">Order ${ref} is placed</h1><p class="lede">Send it to us on WhatsApp so we can confirm and dispatch it. Keep this page open or save it, because it has your order details.</p>`;
 
   let payInfo = '';
   if (order.payment_method === 'cod') payInfo = h`<p>Pay ${money(order.total)} in cash to the courier when your order arrives.</p>`;
   else if (order.payment_method === 'bank' && !paid) payInfo = h`<p>Transfer ${money(order.total)} to the account below, using <strong>${ref}</strong> as the reference. Then send us the payment slip on WhatsApp.</p><div class="bank">${nl2br(s.bank_details)}</div>`;
   else if (order.payment_method === 'whatsapp') payInfo = h`<p>We’ll confirm how to pay when you message us your order.</p>`;
 
+  const emailed = isNew && !cancelled && (!card || paid) && customerMailReady(s) && order.email;
+  const qty = items.reduce((n, it) => n + it.qty, 0);
+
   return ctx.html(page(ctx, { title: `Order ${ref}`, bodyClass: 'page-order', cats, noindex: true }, h`
 <main id="main" class="wrap order-page"${isNew ? raw(' data-clear-cart') : ''}>
   <div class="order-hero">
     ${heading}
+    ${emailed ? h`<p class="order-mail">${icon('mail')} We’re emailing your order details to ${order.email}.</p>` : ''}
     <div class="order-actions">
       ${!cancelled && card && !paid && payhereReady(s) ? h`<a class="btn btn-primary btn-lg" href="/pay/${ref}?key=${order.access_key}">Pay ${money(order.total)} by card</a>` : ''}
-      <a class="btn ${card ? 'btn-ghost' : 'btn-wa'} btn-lg" href="${waLink(s, waText)}" target="_blank" rel="noopener">${icon('chat')} ${card ? 'Message us on WhatsApp' : 'Confirm order on WhatsApp'}</a>
+      <a class="btn ${card ? 'btn-line' : 'btn-wa'} btn-lg" href="${waLink(s, waText)}" target="_blank" rel="noopener">${icon('chat')} ${card ? 'Message us on WhatsApp' : 'Confirm order on WhatsApp'}</a>
     </div>
   </div>
   <div class="order-grid">
@@ -603,13 +529,13 @@ export async function orderPage(ctx) {
       <ul class="summary-items">${items.map((it) => h`<li><span>${it.name} <span class="muted">× ${it.qty}</span></span><span>${money(it.price * it.qty)}</span></li>`)}</ul>
       <dl class="totals">
         <div><dt>Subtotal</dt><dd>${money(order.subtotal)}</dd></div>
-        <div><dt>Delivery</dt><dd>${Number(order.delivery_fee) > 0 ? money(order.delivery_fee) : 'Free'}</dd></div>
+        <div><dt>Delivery<small>${qty} ${qty === 1 ? 'product' : 'products'}</small></dt><dd>${Number(order.delivery_fee) > 0 ? money(order.delivery_fee) : 'Free'}</dd></div>
         <div class="grand"><dt>Total</dt><dd>${money(order.total)}</dd></div>
       </dl>
     </section>
     <section class="order-box" aria-labelledby="pay-h">
       <h2 id="pay-h">Payment</h2>
-      <p><strong>${paymentLabel(order.payment_method)}</strong> — ${PAYMENT_STATUSES[order.payment_status] || order.payment_status}</p>
+      <p><strong>${paymentLabel(order.payment_method)}</strong>${order.payment_method === 'cod' && order.payment_status === 'unpaid' ? '' : `, ${(PAYMENT_STATUSES[order.payment_status] || order.payment_status).toLowerCase()}`}</p>
       ${payInfo}
       <h2>Delivery to</h2>
       <p>${order.customer_name}<br>${nl2br(order.address)}<br>${order.city}, ${order.district}<br>${order.phone}</p>
@@ -633,7 +559,7 @@ export async function pay(ctx) {
   const fields = payhereFields(ctx, order);
   return ctx.html(h`<!doctype html>
 <html lang="en-LK"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
-<title>Redirecting to PayHere…</title><link rel="stylesheet" href="/assets/css/site.css"></head>
+<title>Redirecting to PayHere…</title><link rel="stylesheet" href="${FONTS}"><link rel="stylesheet" href="${asset('/assets/css/site.css')}"></head>
 <body class="pay-redirect"><main class="wrap page-narrow">
   <h1 class="page-title">Taking you to PayHere</h1>
   <p class="lede">You’ll pay ${money(order.total)} for order ${order.ref} on PayHere’s secure page.</p>
@@ -670,6 +596,7 @@ export async function payhereNotify(ctx) {
   const note = `${order.admin_note}\n${stamp} PayHere: ${p.status_message || 'status ' + code}${p.method ? ` (${p.method})` : ''}${p.payment_id ? ` #${p.payment_id}` : ''}`.trim();
   await ctx.db.prepare("UPDATE orders SET payment_status = ?, status = ?, payment_ref = ?, admin_note = ?, updated_at = datetime('now','+330 minutes') WHERE id = ?")
     .bind(paymentStatus, status, p.payment_id, note, order.id).run();
+  if (paymentStatus === 'paid' && order.payment_status !== 'paid') ctx.exec.waitUntil(sendOrderEmails(ctx, order.id));
   return ctx.text('OK');
 }
 
@@ -686,7 +613,7 @@ export async function infoPage(ctx) {
   if (!entry) return notFound(ctx);
   const [title, key] = entry;
   const cats = await activeCategories(ctx.db);
-  const body = key ? h`<div class="prose">${formatText(s[key])}</div>` : h`
+  const body = key ? h`${ctx.params.page === 'shipping' ? h`<div class="callout">${icon('truck')}<p><strong>Delivery charge</strong>${deliveryText(s)}</p></div>` : ''}<div class="prose">${formatText(s[key])}</div>` : h`
     <p class="lede">The quickest way to reach us is WhatsApp. We usually reply within a few hours.</p>
     <div class="contact-list">
       <a class="contact-item" href="${waLink(s, `Hi ${s.store_name}, `)}" target="_blank" rel="noopener">${icon('chat')}<span><strong>WhatsApp</strong><span>${s.phone_display}</span></span></a>
@@ -694,7 +621,7 @@ export async function infoPage(ctx) {
     </div>
     <h2>Before you message</h2>
     <p>If it’s about an order, include your order number (it starts with CV) so we can find it quickly.</p>
-    <p>Looking for a model we don’t list yet? Send us the airline and aircraft type, or the car make and scale, and we’ll check if we can get it.</p>`;
+    <p>Looking for something we don’t list yet? Send us the name or a photo and we’ll check if we can get it.</p>`;
   return ctx.html(page(ctx, { title, canonical: ctx.abs(`/page/${ctx.params.page}`), description: key ? String(s[key]).slice(0, 160) : `Message ${s.store_name} on WhatsApp or email us.`, cats }, h`
 <main id="main" class="wrap page-narrow"><h1 class="page-title">${title}</h1>${body}</main>`));
 }

@@ -8,9 +8,10 @@ export const DEFAULT_SETTINGS = {
   email: 'info@ceyvola.com',
   site_url: '',
   announcement: 'Islandwide delivery. Cash on delivery available.',
-  hero_title: 'Collect the aircraft you fly on.',
-  hero_text: 'Die-cast metal airliners at 1:400 scale, each with its own clear display stand. Delivered to every district in Sri Lanka.',
+  hero_title: 'Big machines, shelf size.',
+  hero_text: 'Scale models for collectors and gift givers, delivered to every district in Sri Lanka.',
   delivery_fee: '400',
+  delivery_fee_extra: '100',
   free_delivery_over: '0',
   delivery_time: '2–4 working days',
   cod_enabled: '1',
@@ -20,12 +21,16 @@ export const DEFAULT_SETTINGS = {
   payhere_sandbox: '1',
   payhere_merchant_id: '',
   payhere_merchant_secret: '',
+  order_email: '',
+  email_from: 'orders@ceyvola.com',
+  email_customer: '1',
+  resend_api_key: '',
   low_stock_threshold: '3',
   facebook: '',
   instagram: '',
   tiktok: '',
-  about_text: 'Ceyvola is a Sri Lankan store for die-cast scale models. We started with 1:400 airliners from the airlines that fly in and out of Colombo, and we’re adding die-cast cars and more collectibles soon.\n\nEvery model is checked before it’s packed, and we deliver to every district in Sri Lanka.',
-  shipping_text: 'We deliver to all 25 districts in Sri Lanka by courier.\n\n- Delivery usually takes 2–4 working days after your order is confirmed.\n- The delivery fee is shown at checkout before you place your order.\n- We’ll message you on WhatsApp when your order is on its way.',
+  about_text: 'Ceyvola is a Sri Lankan store for die-cast scale models. We started with airliners from the airlines that fly in and out of Colombo, and we’re adding die-cast cars and more collectibles soon.\n\nEvery model is checked before it’s packed, and we deliver to every district in Sri Lanka.',
+  shipping_text: 'We deliver to all 25 districts in Sri Lanka by courier.\n\n- Delivery usually takes 2–4 working days after your order is confirmed.\n- The delivery charge depends on how many products you order. You’ll see it in your cart before you place the order.\n- We’ll message you on WhatsApp when your order is on its way.',
   returns_text: 'If your model arrives damaged or isn’t what you ordered, message us on WhatsApp within 48 hours of delivery with a photo of the item and the box. We’ll arrange a replacement or a refund.\n\nModels must be unused and in their original packaging.',
 };
 
@@ -55,6 +60,16 @@ export function parseSpecs(text) {
     const i = l.indexOf(':');
     return i > 0 ? [l.slice(0, i).trim(), l.slice(i + 1).trim()] : ['', l];
   });
+}
+
+/** A product's specifications, including its Scale and Size fields if they aren't already in the list. */
+export function productSpecs(p) {
+  const specs = parseSpecs(p.specs);
+  const has = (...names) => specs.some(([k]) => names.includes(k.toLowerCase()));
+  const extra = [];
+  if (String(p.scale || '').trim() && !has('scale')) extra.push(['Scale', p.scale]);
+  if (String(p.size || '').trim() && !has('size', 'length')) extra.push(['Size', p.size]);
+  return [...extra, ...specs];
 }
 
 /** Paragraphs from text with blank-line breaks; lines starting with "- " become a list. */
@@ -102,16 +117,34 @@ export const isCutout = (path) => !!path && /\.(png|webp)$/i.test(path);
 export function stockState(p, s) {
   const stock = Number(p.stock);
   const low = Math.max(1, int(s.low_stock_threshold));
-  if (stock <= 0) return { key: 'out', label: 'Sold out', board: 'SOLD OUT' };
-  if (stock <= low) return { key: 'low', label: `Only ${stock} left`, board: `LAST ${stock}` };
-  return { key: 'in', label: 'In stock', board: 'IN STOCK' };
+  if (stock <= 0) return { key: 'out', label: 'Sold out' };
+  if (stock <= low) return { key: 'low', label: `Only ${stock} left` };
+  return { key: 'in', label: 'In stock' };
 }
 
-export function deliveryFeeFor(subtotal, s) {
-  const fee = Math.max(0, int(s.delivery_fee));
+/** Delivery for an order: one charge for the first product, plus a smaller one for each product after it. */
+export function deliveryFeeFor(subtotal, qty, s) {
+  if (qty <= 0) return 0;
   const free = Math.max(0, int(s.free_delivery_over));
-  return free > 0 && subtotal >= free ? 0 : fee;
+  if (free > 0 && subtotal >= free) return 0;
+  return Math.max(0, int(s.delivery_fee)) + Math.max(0, int(s.delivery_fee_extra)) * (qty - 1);
 }
+
+/** The delivery charge in words, e.g. "Rs 400 for one product, plus Rs 100 for each extra product." */
+export function deliveryText(s) {
+  const first = Math.max(0, int(s.delivery_fee));
+  const extra = Math.max(0, int(s.delivery_fee_extra));
+  const free = Math.max(0, int(s.free_delivery_over));
+  if (!first && !extra) return 'Free delivery on every order.';
+  const base = extra > 0
+    ? `${first > 0 ? money(first) : 'Free'} for one product, plus ${money(extra)} for each extra product.`
+    : `${money(first)} per order, however many products you buy.`;
+  return free > 0 ? `${base} Free on orders over ${money(free)}.` : base;
+}
+
+/** Backdrop colour a product keeps on the home page and its own page. */
+const PAPERS = ['azure', 'sand', 'sea', 'cloud'];
+export const paperFor = (p) => PAPERS[(Math.max(1, Number(p.id) || 1) - 1) % PAPERS.length];
 
 export function payhereReady(s) {
   return s.payhere_enabled === '1' && s.payhere_merchant_id.trim() !== '' && s.payhere_merchant_secret.trim() !== '';

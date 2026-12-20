@@ -101,6 +101,18 @@
     });
   });
 
+  // Delivery charge preview: updates while the two amounts are typed
+  const feeFirst = $('[data-fee-first]');
+  const feeExtra = $('[data-fee-extra]');
+  if (feeFirst && feeExtra) {
+    const num = (el) => parseInt(el.value.replace(/\D+/g, ''), 10) || 0;
+    const syncFees = () => $$('[data-fee-for]').forEach((dd) => {
+      dd.textContent = 'Rs ' + (num(feeFirst) + num(feeExtra) * (Number(dd.dataset.feeFor) - 1)).toLocaleString('en-US');
+    });
+    feeFirst.addEventListener('input', syncFees);
+    feeExtra.addEventListener('input', syncFees);
+  }
+
   // Warn before leaving a form with unsaved edits
   let dirty = false;
   $$('form[data-product-form], form.settings').forEach((f) => {

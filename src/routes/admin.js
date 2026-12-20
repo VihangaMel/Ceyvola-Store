@@ -1,10 +1,11 @@
 import { h, raw, nl2br } from '../lib/html.js';
 import {
   money, int, slugify, waLink, waDigits, imageUrl, productUrl, paymentLabel, paymentMethods, payhereReady, orderPath,
-  fmtDate, colomboNow, randomHex, sha256Hex, ORDER_STATUSES, PAYMENT_STATUSES,
+  fmtDate, colomboNow, randomHex, sha256Hex, deliveryFeeFor, deliveryText, ORDER_STATUSES, PAYMENT_STATUSES,
 } from '../lib/util.js';
 import { attachImages, saveSettings } from '../lib/queries.js';
 import { hashPassword, verifyPassword } from '../lib/ctx.js';
+import { adminRecipients, isEmail, mailReady, sendMail, sendOrderEmails, testEmail } from '../lib/email.js';
 import { brandSign, asset } from '../views/layout.js';
 
 const NOW = "datetime('now','+330 minutes')";
@@ -53,6 +54,9 @@ ${body}
 </body>
 </html>`, 200, { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' });
 }
+
+/** What customers pay for delivery on 1, 2, 3 and 5 products. The settings page updates it as you type. */
+const feeTable = (s) => h`<dl class="fee-table" data-fee-table>${[1, 2, 3, 5].map((n) => h`<div><dt>${n} ${n === 1 ? 'product' : 'products'}</dt><dd data-fee-for="${n}">${money(deliveryFeeFor(0, n, s))}</dd></div>`)}</dl>`;
 
 const csrf = (ctx) => h`<input type="hidden" name="csrf" value="${ctx.csrfToken()}">`;
 const checked = (on) => (on ? raw(' checked') : '');
@@ -199,7 +203,7 @@ export async function dashboard(ctx) {
   if (!s.bank_details) todo.push(['Add your bank details to offer bank transfer.', '/admin/settings#payments']);
   if (!payhereReady(s)) todo.push(['Connect PayHere to accept card payments.', '/admin/settings#payments']);
   if (!s.site_url) todo.push(['Set your website address (https://ceyvola.com) so PayHere links are right.', '/admin/settings#store']);
-  todo.push([`Check the delivery fee (${money(s.delivery_fee)}) and delivery time.`, '/admin/settings#delivery']);
+  if (!mailReady(s)) todo.unshift(['Set up order emails, so you and your customers get an email for every order.', '/admin/settings#email']);
 
   return adminPage(ctx, 'Dashboard', 'dashboard', h`
 <div class="page-head"><h1>Dashboard</h1><a class="btn btn-primary" href="/admin/products/new">Add a product</a></div>
@@ -229,9 +233,14 @@ export async function dashboard(ctx) {
         : h`<p class="muted">Every product has more than ${low} in stock.</p>`}
     </section>
     <section class="card">
+      <div class="card-head"><h2>Delivery charge</h2><a href="/admin/settings#delivery">Change</a></div>
+      <p>${deliveryText(s)}</p>
+      ${feeTable(s)}
+    </section>
+    ${todo.length ? h`<section class="card">
       <h2>Finish setting up</h2>
       <ul class="todo">${todo.map(([t, href]) => h`<li><a href="${href}">${t}</a></li>`)}</ul>
-    </section>
+    </section>` : ''}
   </div>
 </div>`);
 }
@@ -295,6 +304,13 @@ export async function orderDetail(ctx) {
   if (ctx.req.method === 'POST') {
     const bad = await postGuard(ctx, back);
     if (bad) return bad;
+    if (ctx.f('action') === 'send_emails') {
+      const { sent, failed } = await sendOrderEmails(ctx, id, { again: true });
+      if (sent.length) ctx.flash('success', `Order email sent to ${sent.join(' and ')}.`);
+      for (const f of failed) ctx.flash('error', `Order email not sent to ${f}`);
+      if (!sent.length && !failed.length) ctx.flash('error', 'No email was sent. Set up order emails in Settings first.');
+      return ctx.redirect(back);
+    }
     const status = ctx.f('status');
     const pay = ctx.f('payment_status');
     if (!ORDER_STATUSES[status] || !PAYMENT_STATUSES[pay]) { ctx.flash('error', 'Choose a valid status.'); return ctx.redirect(back); }
@@ -368,6 +384,11 @@ export async function orderDetail(ctx) {
       <button class="btn btn-primary" type="submit">Save order</button>
     </form>
     <p class="small muted">Customer’s order page: <a href="${orderPath(order)}" target="_blank" rel="noopener">open</a></p>
+    ${mailReady(s)
+      ? h`<form method="post" class="resend">${csrf(ctx)}<input type="hidden" name="action" value="send_emails">
+        <button class="btn" type="submit">Send the order email again</button>
+        <p class="hint">Goes to you${order.email && s.email_customer === '1' ? ` and ${order.email}` : ''}. The result is added to the private notes.</p></form>`
+      : h`<p class="small muted">Order emails are off. <a href="/admin/settings#email">Set them up</a></p>`}
   </section>
 </div>`);
 }
@@ -414,7 +435,7 @@ ${list.length ? h`<form method="post" class="card card-flush">
     <thead><tr><th>Product</th><th>Category</th><th class="num">Price (Rs)</th><th class="num">In stock</th><th>Visible</th><th><span class="visually-hidden">Edit</span></th></tr></thead>
     <tbody>${list.map((p) => h`<tr${p.is_active ? '' : raw(' class="row-off"')}>
       <td><div class="prod-cell"><img src="${imageUrl(p.image)}" alt="" width="48" height="48">
-        <span><a href="/admin/products/${p.id}"><strong>${p.name}</strong></a>${p.is_featured ? h`<br><span class="small muted">On home page board</span>` : ''}</span></div></td>
+        <span><a href="/admin/products/${p.id}"><strong>${p.name}</strong></a>${p.is_featured ? h`<br><span class="small muted">On the home page banner</span>` : ''}</span></div></td>
       <td>${p.category_name || 'None'}</td>
       <td class="num"><input class="input-num" type="text" inputmode="numeric" name="price[${p.id}]" value="${p.price}" aria-label="Price of ${p.name}"></td>
       <td class="num"><input class="input-num input-sm" type="text" inputmode="numeric" name="stock[${p.id}]" value="${p.stock}" aria-label="Stock of ${p.name}"></td>
@@ -561,12 +582,12 @@ ${Object.keys(errors).length ? h`<div class="flash flash-error" role="alert">Che
         <label>Brand or airline <input name="brand" value="${product.brand}" placeholder="Emirates, SriLankan, Porsche…"></label>
       </div>
       <div class="row-3">
-        <label>Short code <input name="short_code" maxlength="12" value="${product.short_code}" placeholder="A380"><span class="hint">Shown on the home page departures board.</span></label>
-        <label>Scale <input name="scale" value="${product.scale}" placeholder="1:400"></label>
-        <label>Size <input name="size" value="${product.size}" placeholder="16 cm"></label>
+        <label>Short code <input name="short_code" maxlength="12" value="${product.short_code}" placeholder="A380"><span class="hint">Shown in large letters behind the product on the home page.</span></label>
+        <label>Scale <input name="scale" value="${product.scale}" placeholder="1:64, 1:200…"><span class="hint">Shown only on this product’s page.</span></label>
+        <label>Size <input name="size" value="${product.size}" placeholder="7 cm, 30 cm…"><span class="hint">Shown only on this product’s page.</span></label>
       </div>
       <label>Specifications
-        <textarea name="specs" rows="5" placeholder="${'Scale: 1:400\nLength: 16 cm\nMaterial: Die-cast metal'}">${product.specs}</textarea>
+        <textarea name="specs" rows="5" placeholder="${'Material: Die-cast metal\nStand: Included\nBox: Original packaging'}">${product.specs}</textarea>
         <span class="hint">One per line, as “Label: value”. Shown as a table on the product page.</span>
       </label>
       <label>Description
@@ -599,7 +620,7 @@ ${Object.keys(errors).length ? h`<div class="flash flash-error" role="alert">Che
     <section class="card stack">
       <h2>Visibility</h2>
       <label class="check"><input type="checkbox" name="is_active" value="1"${checked(Number(product.is_active))}> Show in the store</label>
-      <label class="check"><input type="checkbox" name="is_featured" value="1"${checked(Number(product.is_featured))}> Feature on the home page board</label>
+      <label class="check"><input type="checkbox" name="is_featured" value="1"${checked(Number(product.is_featured))}> Show in the home page banner</label>
       <label>Sort order <input name="sort_order" inputmode="numeric" value="${product.sort_order}"><span class="hint">Lower numbers show first.</span></label>
       <label>Web address <input name="slug" value="${product.slug}" data-slug-target placeholder="made from the name">${fe('slug')}<span class="hint">/product/<strong data-slug-preview>${product.slug || 'your-product'}</strong></span></label>
     </section>
@@ -667,7 +688,7 @@ export async function categories(ctx) {
       <input type="hidden" name="action" value="${editing ? 'update' : 'create'}">
       <input type="hidden" name="id" value="${editing?.id || 0}">
       <label>Name <input name="name" required value="${editing?.name || ''}" placeholder="Diecast cars"></label>
-      <label>Description <textarea name="description" rows="3" placeholder="1:64 and 1:43 die-cast cars from…">${editing?.description || ''}</textarea></label>
+      <label>Description <textarea name="description" rows="3" placeholder="Die-cast cars from…">${editing?.description || ''}</textarea></label>
       <div class="row-2">
         <label>Sort order <input name="sort_order" inputmode="numeric" value="${editing ? editing.sort_order : cats.length + 1}"></label>
         <label>Web address <input name="slug" value="${editing?.slug || ''}" placeholder="made from the name"></label>
@@ -693,6 +714,13 @@ export async function settings(ctx) {
   if (ctx.req.method === 'POST') {
     const bad = await postGuard(ctx, '/admin/settings');
     if (bad) return bad;
+    if (ctx.f('action') === 'test_email') {
+      const to = adminRecipients(ctx.settings);
+      const problem = to.length ? await sendMail(ctx.settings, { to, ...testEmail(ctx) }) : 'there’s no address to send to. Fill in “Send new orders to” and save.';
+      if (problem) ctx.flash('error', `The test email wasn’t sent: ${problem}`);
+      else ctx.flash('success', `Test email sent to ${to.join(', ')}. If it isn’t there in a minute, check the spam folder.`);
+      return ctx.redirect('/admin/settings#email');
+    }
     const text = (k, max = 300) => ctx.f(k).slice(0, max);
     const long = (k, max = 5000) => ctx.fRaw(k).trim().slice(0, max);
     const num = (k) => String(Math.max(0, int(ctx.f(k).replace(/\D+/g, ''))));
@@ -701,7 +729,8 @@ export async function settings(ctx) {
       store_name: text('store_name', 40), tagline: text('tagline', 120), whatsapp: text('whatsapp', 20), phone_display: text('phone_display', 30),
       email: text('email', 120), site_url: text('site_url', 120).replace(/\/+$/, ''), announcement: text('announcement', 160),
       low_stock_threshold: num('low_stock_threshold'), hero_title: text('hero_title', 120), hero_text: long('hero_text', 300),
-      delivery_fee: num('delivery_fee'), free_delivery_over: num('free_delivery_over'), delivery_time: text('delivery_time', 60),
+      order_email: text('order_email', 300), email_from: text('email_from', 120), email_customer: flag('email_customer'),
+      delivery_fee: num('delivery_fee'), delivery_fee_extra: num('delivery_fee_extra'), free_delivery_over: num('free_delivery_over'), delivery_time: text('delivery_time', 60),
       cod_enabled: flag('cod_enabled'), bank_enabled: flag('bank_enabled'), bank_details: long('bank_details', 600),
       payhere_enabled: flag('payhere_enabled'), payhere_sandbox: flag('payhere_sandbox'), payhere_merchant_id: ctx.f('payhere_merchant_id').replace(/\D+/g, ''),
       about_text: long('about_text'), shipping_text: long('shipping_text'), returns_text: long('returns_text'),
@@ -711,7 +740,14 @@ export async function settings(ctx) {
     if (secret) v.payhere_merchant_secret = secret.slice(0, 200);
     if (ctx.has('payhere_clear_secret')) v.payhere_merchant_secret = '';
 
+    const mailKey = ctx.f('resend_api_key');
+    if (mailKey) v.resend_api_key = mailKey.slice(0, 200);
+    if (ctx.has('resend_clear_key')) v.resend_api_key = '';
+
     if (!v.store_name) errors.push('Enter a store name.');
+    if (v.order_email && !v.order_email.split(/[,;\s]+/).filter(Boolean).every(isEmail)) errors.push('“Send new orders to” needs a valid email address. Separate more than one with commas.');
+    if (v.email_from && !isEmail(v.email_from)) errors.push('The “Send from” address isn’t valid.');
+    if (mailKey && !/^re_[\w-]+$/.test(mailKey)) errors.push('That doesn’t look like a Resend API key. It starts with re_');
     if (waDigits(v.whatsapp).length < 11) errors.push('Enter the WhatsApp number with country code, like +94 76 161 3423.');
     if (v.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.email)) errors.push('The email address isn’t valid.');
     if (v.site_url && !/^https?:\/\/[^\s/]+(\/\S*)?$/.test(v.site_url)) errors.push('Website address should look like https://ceyvola.com');
@@ -729,13 +765,14 @@ export async function settings(ctx) {
     form = { ...form, ...v };
   }
   const hasSecret = !!ctx.settings.payhere_merchant_secret;
+  const hasMailKey = !!ctx.settings.resend_api_key;
   const on = (k) => checked(form[k] === '1');
 
   return adminPage(ctx, 'Settings', 'settings', h`
 <div class="page-head"><h1>Settings</h1></div>
 ${errors.length ? h`<div class="flash flash-error" role="alert"><strong>Nothing was saved yet.</strong>${errors.map((e) => h`<br>${e}`)}</div>` : ''}
 <nav class="tabs jump" aria-label="Settings sections">
-  <a href="#store">Store</a><a href="#home">Home page</a><a href="#delivery">Delivery</a><a href="#payments">Payments</a><a href="#pages">Pages</a><a href="#social">Social</a>
+  <a href="#store">Store</a><a href="#home">Home page</a><a href="#delivery">Delivery</a><a href="#email">Order emails</a><a href="#payments">Payments</a><a href="#pages">Pages</a><a href="#social">Social</a>
 </nav>
 <form method="post" class="settings stack-lg">
   ${csrf(ctx)}
@@ -760,15 +797,39 @@ ${errors.length ? h`<div class="flash flash-error" role="alert"><strong>Nothing 
     <h2>Home page</h2>
     <label>Headline <input name="hero_title" value="${form.hero_title}"></label>
     <label>Intro text <textarea name="hero_text" rows="3">${form.hero_text}</textarea></label>
-    <p class="hint">The departures board lists products ticked “Feature on the home page board”.</p>
+    <p class="hint">The banner shows up to 4 products ticked “Show in the home page banner”.</p>
   </section>
   <section class="card stack" id="delivery">
     <h2>Delivery</h2>
-    <div class="row-3">
-      <label>Delivery fee (Rs) <input name="delivery_fee" inputmode="numeric" value="${form.delivery_fee}"><span class="hint">Set to 0 for free delivery.</span></label>
+    <div class="row-2">
+      <label>Delivery charge for 1 product (Rs) <input name="delivery_fee" inputmode="numeric" value="${form.delivery_fee}" data-fee-first></label>
+      <label>Add for each extra product (Rs) <input name="delivery_fee_extra" inputmode="numeric" value="${form.delivery_fee_extra}" data-fee-extra></label>
+    </div>
+    <div>
+      <p class="hint">Customers will pay this for delivery. Two of the same product count as 2 products.</p>
+      ${feeTable(form)}
+    </div>
+    <div class="row-2">
       <label>Free delivery over (Rs) <input name="free_delivery_over" inputmode="numeric" value="${form.free_delivery_over}"><span class="hint">0 turns this off.</span></label>
       <label>Delivery time <input name="delivery_time" value="${form.delivery_time}" placeholder="2–4 working days"></label>
     </div>
+  </section>
+  <section class="card stack" id="email">
+    <h2>Order emails <span class="badge ${mailReady(ctx.settings) ? 'badge-delivered' : ''}">${mailReady(ctx.settings) ? 'On' : 'Not set up'}</span></h2>
+    <p class="hint">When an order is placed, you get an email with the details. The customer gets a confirmation too, if they gave an email address. Card orders are emailed once the payment goes through.</p>
+    <div class="row-2">
+      <label>Send new orders to <input name="order_email" value="${form.order_email}" placeholder="${form.email}" autocomplete="off"><span class="hint">Your own inbox. Blank uses the store email. Separate more than one with commas.</span></label>
+      <label>Send from <input name="email_from" value="${form.email_from}" placeholder="orders@ceyvola.com" autocomplete="off"><span class="hint">Must use the domain you verified in Resend.</span></label>
+    </div>
+    <label class="check"><input type="checkbox" name="email_customer" value="1"${on('email_customer')}> Send customers an order confirmation</label>
+    <fieldset class="sub">
+      <legend>Connect Resend</legend>
+      <p class="hint">Resend is the service that delivers the emails. Its free plan covers 100 emails a day. Create an account at resend.com, open Domains, add ceyvola.com and copy the records it shows into your domain’s DNS. Once the domain says Verified, open API Keys, create a key with sending access and paste it here.</p>
+      <label>Resend API key <input type="password" name="resend_api_key" value="" autocomplete="new-password" placeholder="${hasMailKey ? 'Saved. Leave blank to keep it' : 're_…'}">
+        ${hasMailKey ? h`<span class="check small"><input type="checkbox" name="resend_clear_key" value="1"> Remove saved key</span>` : ''}
+      </label>
+      ${mailReady(ctx.settings) ? h`<div class="actions"><button class="btn" type="submit" form="test-email">Send a test email</button><span class="hint">Uses your saved settings, so save any changes first.</span></div>` : ''}
+    </fieldset>
   </section>
   <section class="card stack" id="payments">
     <h2>Payments</h2>
@@ -779,10 +840,10 @@ ${errors.length ? h`<div class="flash flash-error" role="alert"><strong>Nothing 
       <legend>Card payments with PayHere</legend>
       <p class="hint">In your PayHere account, open Integrations from the side menu. Copy your Merchant ID, then click “Add Domain/App”, enter ceyvola.com and request approval (up to 24 hours). Once approved, copy the Merchant Secret shown next to the domain. Test with a sandbox.payhere.lk account and sandbox mode first.</p>
       <label class="check"><input type="checkbox" name="payhere_enabled" value="1"${on('payhere_enabled')}> Accept card payments</label>
-      <label class="check"><input type="checkbox" name="payhere_sandbox" value="1"${on('payhere_sandbox')}> Sandbox (test) mode — no real money is charged</label>
+      <label class="check"><input type="checkbox" name="payhere_sandbox" value="1"${on('payhere_sandbox')}> Sandbox (test) mode, no real money is charged</label>
       <div class="row-2">
         <label>Merchant ID <input name="payhere_merchant_id" inputmode="numeric" value="${form.payhere_merchant_id}" autocomplete="off"></label>
-        <label>Merchant Secret <input type="password" name="payhere_merchant_secret" value="" autocomplete="new-password" placeholder="${hasSecret ? 'Saved — leave blank to keep it' : 'Paste from PayHere'}">
+        <label>Merchant Secret <input type="password" name="payhere_merchant_secret" value="" autocomplete="new-password" placeholder="${hasSecret ? 'Saved. Leave blank to keep it' : 'Paste from PayHere'}">
           ${hasSecret ? h`<span class="check small"><input type="checkbox" name="payhere_clear_secret" value="1"> Remove saved secret</span>` : ''}
         </label>
       </div>
@@ -805,7 +866,8 @@ ${errors.length ? h`<div class="flash flash-error" role="alert"><strong>Nothing 
     </div>
   </section>
   <div class="sticky-save sticky-bar"><button class="btn btn-primary" type="submit">Save settings</button></div>
-</form>`);
+</form>
+<form method="post" id="test-email">${csrf(ctx)}<input type="hidden" name="action" value="test_email"></form>`);
 }
 
 /* ---------- Account ---------- */
